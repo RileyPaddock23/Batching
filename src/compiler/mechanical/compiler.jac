@@ -25,6 +25,7 @@ import re;
 import from .toolib { builtin, builtin_names, builtin_catalogue }
 import from .envbind { extract_manifest, preflight_src, runpy_src, exec_subprocess_tools }
 import from .pyembed { embed_py_blocks }
+import from .concurrency { annotate_batch }
 import from ...sigil_agir_yaml { load_agir }
 import from ...sigil_ais { PSEUDO_TOOLS }
 import glob as _glob;
@@ -101,6 +102,15 @@ def _slot_budget(ret: str, types: any) -> int {
     # prose (str, or anything that fell back to it)
     if env.isdigit() and int(env) > 0 { return int(env); }
     return int(PROSE_BUDGET);
+}
+
+# Compile-time switch for batching list-driven PARALLEL fan-outs (see
+# concurrency.batch_candidates). Off unless set: the batching analysis then never
+# runs and no `batch:` field is read, so the emitted module is byte-identical to
+# the unbatched compiler's. Opt-in, like SIGIL_STRICT, because it changes how the
+# model is called.
+def _batch_enabled() -> bool {
+    return str(os.environ.get("SIGIL_BATCH", "")).strip().lower() in ["1", "true", "yes", "on"];
 }
 
 # Tool params that name a DESTINATION rather than a value — an ACT tool's write
@@ -3278,6 +3288,9 @@ def _transpile(ir_text: str, name: str, model_name: str = "") -> str {
     _alias_when_guards(ir);
     _normalize_builtins(ir);            # builtin sig/body onto the shared IR, before node binding
     _widen_repair_reads(ir);
+    # Batching decisions go onto the IR (`batch:` per PARALLEL) BEFORE any
+    # emitter reads it; the emitters only read the field, never decide.
+    if _batch_enabled() { annotate_batch(ir); }
     fm = _dict(ir.get("_frontmatter"));
     _FALLBACKS.clear();                 # embodiment-ladder fallbacks for THIS transpile
     _INTERMEDIATES.clear();             # scratch carries for THIS transpile
