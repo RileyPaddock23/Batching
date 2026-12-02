@@ -6,7 +6,7 @@
  "model": "KeyedMock (dry)",
  "batch": "",
  "k": "",
- "lowered_sha12": "04190390e01c",
+ "lowered_sha12": "482383a62de5",
  "cpu_count": 12,
  "calls": {
   "total": 5,
@@ -19,37 +19,37 @@
   "arg_log": [
    {
     "slot": "extract_emails_worker",
-    "thread": 128170732803776,
-    "args": {
-     "task": "'[c05] From: lena.k@posteo.de. Subject: damaged item. Hi, my order arrived broke"
-    }
-   },
-   {
-    "slot": "extract_emails_worker",
-    "thread": 128170749589184,
+    "thread": 126188882224832,
     "args": {
      "task": "'[c03] Ticket 2209: refund request from priya.raman@fastmail.com; cc billing@sho"
     }
    },
    {
     "slot": "extract_emails_worker",
-    "thread": 128170827179712,
+    "thread": 126188890617536,
     "args": {
      "task": "'[c02] Marcus Ito (marcus.ito88@mailbox.org) asked to change the delivery addres"
     }
    },
    {
     "slot": "extract_emails_worker",
-    "thread": 128170741196480,
+    "thread": 126188873832128,
     "args": {
      "task": "'[c04] New account: Olu Adebayo, Lagos. Primary email Olu.Adebayo@Gmail.com, pho"
     }
    },
    {
     "slot": "extract_emails_worker",
-    "thread": 128170835572416,
+    "thread": 126188974503616,
     "args": {
      "task": "'[c01] Order #4471 for Dana Whitfield shipped Tuesday. Customer contact: dana.wh"
+    }
+   },
+   {
+    "slot": "extract_emails_worker",
+    "thread": 126188865439424,
+    "args": {
+     "task": "'[c05] From: lena.k@posteo.de. Subject: damaged item. Hi, my order arrived broke"
     }
    }
   ]
@@ -59,7 +59,7 @@
   "prompt": 786,
   "completion": 39
  },
- "latency_s": 2.316,
+ "latency_s": 2.38,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

@@ -22,7 +22,7 @@
    "completion_tokens": 5,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.336,
+   "latency_s": 2.419,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -33,14 +33,14 @@
    "run": 0,
    "calls": 20,
    "distinct_inputs_by_slot": {
-    "label_reviews_worker": 17
+    "label_reviews_worker": 20
    },
-   "prompt_tokens": 2581,
+   "prompt_tokens": 2580,
    "completion_tokens": 20,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.392,
-   "accuracy": 0.9,
+   "latency_s": 2.406,
+   "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
   },
@@ -50,14 +50,14 @@
    "run": 0,
    "calls": 50,
    "distinct_inputs_by_slot": {
-    "label_reviews_worker": 17
+    "label_reviews_worker": 50
    },
-   "prompt_tokens": 6243,
+   "prompt_tokens": 6393,
    "completion_tokens": 50,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.451,
-   "accuracy": 0.56,
+   "latency_s": 2.465,
+   "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
   },
@@ -73,7 +73,7 @@
    "completion_tokens": 39,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.316,
+   "latency_s": 2.38,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -84,14 +84,14 @@
    "run": 0,
    "calls": 20,
    "distinct_inputs_by_slot": {
-    "extract_emails_worker": 17
+    "extract_emails_worker": 20
    },
-   "prompt_tokens": 3112,
-   "completion_tokens": 158,
+   "prompt_tokens": 3107,
+   "completion_tokens": 154,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.36,
-   "accuracy": 0.85,
+   "latency_s": 2.337,
+   "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
   },
@@ -101,14 +101,14 @@
    "run": 0,
    "calls": 50,
    "distinct_inputs_by_slot": {
-    "extract_emails_worker": 17
+    "extract_emails_worker": 50
    },
-   "prompt_tokens": 7656,
-   "completion_tokens": 360,
+   "prompt_tokens": 7622,
+   "completion_tokens": 390,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.525,
-   "accuracy": 0.34,
+   "latency_s": 2.483,
+   "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
   }
