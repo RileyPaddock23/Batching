@@ -6,6 +6,7 @@
 >   - `analysis.md`: relative costs, item kinds, fallbacks, every wrong output;
 >   - the two figures.
 > - **Still open:** the course's frozen program set (§3); only the two development fixtures were swept.
+> - **Step 6 (2026-12-02):** the main failure this sweep found (§8, §10.1) is addressed by a reworded batch prompt and an identical-answer check (§10). Sections 1–9 describe the Step 5b code and stay as the "before" numbers. The live re-run that measures Step 6 has not been run yet.
 
 ## 1. Summary
 The pass packs the independent per-item LLM calls of a list-driven `PARALLEL` into batched calls of K items. It validates every batched answer and re-runs only the failed items through the original per-item worker.
@@ -166,9 +167,9 @@ From `analysis.md` §4, over all sizes and runs (375 items per program and K):
 - **Validation is structural.** It checks ids and that each result is non-empty. It cannot tell an answer from a description of the work.
   - The likely cause is the batch `sem` (`BATCH_SEM_RULES`). It keeps the per-item worker's instruction to "give a short result of what you did and where any output landed", and a batched call sometimes takes that literally, for every item in the chunk.
   - The per-item worker carries the same sentence and never did this (0 of 750 items). The `wordy` share also rises with K.
-  - **Possible follow-ups** (not done; each needs another live run to measure):
+  - **Possible follow-ups** ((a) and (b) are done in Step 6, §10; each needs another live run to measure):
     - **(a)** Reword the batch `sem` to ask for each sub-task's own answer. The batched slot is new code, so this cannot change flag-off output.
-    - **(b)** Flag a chunk whose K ≥ 3 results are all one identical string for per-item fallback. This would have caught all three blank chunks, but it would also re-run a legitimately uniform chunk (eight "positive" reviews), so it needs a guard.
+    - **(b)** Flag a chunk whose K ≥ 3 results are all one identical string for per-item fallback. This would have caught the two 50-item blank chunks (100 of the 108 `no_answer` items), but not the 5-item one, whose reports were worded differently per item. (An earlier version of this line said "all three"; that was wrong.) It would also re-run a legitimately uniform chunk (eight "positive" reviews), so it needs a guard.
     - **(c)** Let a program give an answer check that the validator runs. The compiler does not know an answer's shape in general.
 - **claude-cc is not a plain API.**
   - A fixed 677-token overhead per call makes batching look better in raw tokens; both raw and adjusted numbers are given.
@@ -193,6 +194,60 @@ jac run --no-serve bench/batching/tools/sweep.jac -- --live --calibrate --max-ca
 jac run --no-serve bench/batching/tools/summarize.jac -- bench/batching/results/sweep-live/sweep.csv
 python3 bench/batching/tools/plots_py.py bench/batching/results/sweep-live/sweep.csv
 python3 -I bench/batching/tools/live_analysis_py.py bench/batching/results/sweep-live   # needs the local runs/ JSONs
+
+# Step 6: the same sweep over the label-sorted data, where identical answers are often correct
+jac run --no-serve bench/batching/tools/sweep.jac -- --programs bench/batching/fixtures/review_sentiment.agir \
+    --data-dir bench/batching/fixtures/data-runs --out bench/batching/results/sweep-dry-runs
 ```
 
 When the sweep runs from inside a Claude Code session, unset Claude Code's session variables first (`CLAUDECODE`, `CLAUDE_CODE_*`, `CLAUDE_PID`, `CLAUDE_EFFORT`), so that the `claude -p` subprocesses start as plain CLI calls on the logged-in account.
+
+## 10. Step 6: answers, not reports of the work
+
+### 10.1 The issue the Step 5b sweep found
+- **What happened.** A batched call sometimes answered with a report of the work instead of the answer:
+  - `"Classified sentiment; output returned inline."` for all 50 reviews of a K = all chunk (review_sentiment, 50 items, run 4), and `"Classified sentiment; no output file written."` for all 50 in run 1;
+  - `"Extracted customer email; returned inline in schema_object_wrapper."` and three other wordings across one 5-item chunk (field_extract, 5 items, K = 8);
+  - single items such as `"Extracted the customer's email from the record. Output returned inline."` at K = 2 and K = 4.
+- **How much.** 115 of the 3,000 batched items were wrong. 108 were `no_answer` (a report with no answer in it); the other 7 were reports that happened to contain an address (3 picked up the company's, 4 the customer's behind a distractor). 100 of the 108 are the two blank 50-item chunks.
+- **The milder form is common.** At K > 1, 28–65% of the batched answers (per program and K) wrap the answer in a report (`wordy`: "Extracted … : emma.johansson@spray.se"). They score correct, but they are part of why completion tokens rose 3–11× (§5.2). One call per item gave a bare answer 750 times out of 750.
+- **Why validation passes it.** The checks are structural (§2, §6): each id once, a non-empty string. A report is a non-empty string with the right id. So the fallback never ran for these items, and every one stayed wrong.
+- **Why it matters for the verdicts.** These items, not wrong labels or wrong emails, are what §7's fall points rest on: review_sentiment "falls" at K = all only because of the two blank chunks.
+
+### 10.2 Why Step 6 was taken
+- **It is the one accuracy failure the design does not already repair.** Empty, missing, duplicated or unparseable answers all go to the per-item fallback, and all 150 re-runs in the sweep succeeded. A report-instead-of-answer does not.
+- **The likely cause is ours.** The batch prompt (`BATCH_SEM_RULES`, Step 2) copied the per-item worker's "give a short result of what you did and where any output landed", to keep batched and per-item results the same shape. Asked about K items at once, the model often follows that sentence instead of the node's "answer with exactly one word". The sentence was written for workers that use tools and write files; a batched worker never has tools (the analysis rejects `has_tools`), so for it the sentence asks for something that does not exist.
+- **The prompt is the only lever on this route, and it is not a guarantee.** claude-cc drops `response_format` (§8), so a stricter schema would not reach the model. Hence a second, mechanical safeguard for the worst case.
+- **Both fixes are cheap and cannot change batching-off output.** They touch only code emitted under `SIGIL_BATCH=1`.
+- **Option (c) was not taken.** A program-supplied answer check needs a new IR field and gate changes, a much larger step.
+
+### 10.3 What changed
+- **Fix 1: the batch prompt asks for the answer.**
+  - Removed: "… and give a short result of what you did and where any output landed."
+  - Added: "Each item's result is the answer its sub-task asks for, in exactly the form the sub-task asks for: give the answer itself, never a description of what you did, how you did it or where an output went."
+  - The result field's description changed from "The result for that item alone." to "The answer for that item alone, in the form its sub-task asks for; never a description of the work."
+  - The per-item worker's prompt is unchanged, so K = 1 and the per-item fallback behave exactly as in §5.
+- **Fix 2: the identical-answer check.**
+  - **Trigger:** a chunk whose valid answers are all the same, ignoring case, spacing and edge punctuation, with at least 3 of them (`SIGIL_BATCH_UNIFORM_MIN`, `0` = off).
+  - **Action:** the first of them is re-run through the per-item worker. If that answer agrees, the chunk stands (log reason `uniform_checked`: one extra call). If not, every item of the chunk is re-run (`uniform`).
+  - **Why one item first:** identical answers are often right (a run of positive reviews). Checking one item costs 1 call per such chunk when they are right and K when they are wrong, instead of K every time.
+  - **Not caught:** reports worded differently per item, and chunks below the minimum. Fix 1 is meant for those.
+
+### 10.4 Tests (no model calls)
+- `src/batching_tests.jac` (25 passed): the batch prompt has the answer instruction and not the report sentence; the per-item prompt still has it; the fan-out runs validate → check → fallback → merge in order.
+- `scenarios/batch_fallback.jac`: 5 new cases (canned replies at the default minimum, at 2 and with the check off; canned replies plus a missing result; correct identical answers). Each checks outputs, calls per slot, log records and `_BATCH_STATS`.
+- Batching off is still byte-identical (`golden.jac`, 13 programs); the CI suites pass (478 + 236).
+- **New test data** `fixtures/data-runs/review_sentiment.json`: the same 50 reviews sorted by label. The original order never puts one label in 3 or more items of a chunk, so it cannot show the check's cost on correct identical answers. Dry sweep (`results/sweep-dry-runs/`, KeyedMock, so pass rate is 1.0 by construction), calls per run:
+
+  | items | K = 2 | K = 4 | K = 8 | K = all |
+  |---|---|---|---|---|
+  | 5 | 3 | 2 + 1 check | 1 + 1 | 1 + 1 |
+  | 20 | 10 | 5 + 4 | 3 + 2 | 1 |
+  | 50 | 25 | 13 + 10 | 7 + 4 | 1 |
+
+  On this worst-case ordering the check costs up to 10 extra calls at K = 4 and 50 items (23 instead of 13, still under half of K = 1's 50). On the original data it costs nothing in the dry sweep (no chunk is uniform).
+
+### 10.5 What the live re-run should show (not yet run)
+- **On the original data:** `no_answer` items near 0 at every K (were 108); a lower `wordy` share and fewer completion tokens per batched call; `uniform` events only where a chunk really came back canned; and whether §7's fall points move.
+- **On the sorted data:** how many `uniform_checked` calls correct identical answers cost live, and that they do not change accuracy.
+- **Size:** the Step 5b sweep was 1,620 calls in about 27 minutes on Max. Re-running both programs plus the sorted data set is about 2,500 calls (the sweep always re-runs K = 1 as its baseline).

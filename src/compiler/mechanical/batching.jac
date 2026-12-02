@@ -23,10 +23,25 @@ import from .concurrency { _fanout_list_carry }
 
 # What the batched slot is told, after the node's own doc. It replaces the
 # per-item worker's "You are ONE parallel worker ..." sentence, which would
-# contradict K items, and keeps that sentence's instruction about WHAT to return
-# ("a short result of what you did and where any output landed"), so a batched
-# result has the same shape as a per-item one.
-glob BATCH_SEM_RULES: str = "You are a parallel worker handling several independent sub-tasks from a larger fan-out; each comes as an item with an integer id. Do each item's sub-task fully, exactly as if it were the only one, and give a short result of what you did and where any output landed. Return exactly one result per input item, with that item's id copied unchanged. Do not merge, split, skip, reorder or invent items, and never let one item's content affect another item's result.";
+# contradict K items.
+#
+# Step 6: it asks for the ANSWER each item's sub-task asks for, never a report
+# of the work. Steps 2-5 kept the per-item sentence's "give a short result of
+# what you did and where any output landed", and in the live sweep (Step 5b) a
+# batched call sometimes answered every item with such a report ("Classified
+# sentiment; output returned inline."), which validation cannot see. That
+# sentence is written for tool-using workers that save files; a batched worker
+# never has tools (the analysis rejects has_tools), so for it the answer is
+# the only output there is. The per-item worker's sem is unchanged: with
+# batching off the module stays byte-identical.
+glob BATCH_SEM_RULES: str = "You are a parallel worker handling several independent sub-tasks from a larger fan-out; each comes as an item with an integer id. Do each item's sub-task fully, exactly as if it were the only one. Each item's result is the answer its sub-task asks for, in exactly the form the sub-task asks for: give the answer itself, never a description of what you did, how you did it or where an output went. Return exactly one result per input item, with that item's id copied unchanged. Do not merge, split, skip, reorder or invent items, and never let one item's content affect another item's result.";
+
+# Step 6: the identical-answer check. A chunk of at least this many valid answers
+# that are all the same (after _batch_norm) is suspect: one canned reply given to
+# every item passes the per-item checks. One of its items is re-run per item; if
+# that answer agrees, the chunk stands, otherwise every item of it is re-run.
+# SIGIL_BATCH_UNIFORM_MIN overrides it at run time (0/off disables the check).
+glob BATCH_UNIFORM_MIN: int = 3;
 
 # The node's `batch:` field when the batched lowering applies to it, else None.
 # Only an eligible decision counts, and only if its list carry is the one the
@@ -107,16 +122,33 @@ def batch_state_src() -> list[str] {
         "    tally[reason] = int(tally.get(reason, 0)) + len(ids);",
         "    _batch_log({\"event\": \"fallback\", \"node\": nid, \"chunk\": int(s.cidx), \"k\": k, \"chunk_size\": len(list(s.items)), \"ids\": list(ids), \"reason\": reason, \"detail\": detail[:300]});",
         "}",
+        # Step 6: answers compared for the identical-answer check (case, spacing
+        # and edge punctuation do not count), and the check's run-time minimum.
+        "def _batch_norm(s: any) -> str {",
+        "    return \" \".join(str(s).lower().split()).strip(\" .,;:!'\\\"\");",
+        "}",
+        "def _batch_uniform_min() -> int {",
+        "    import os;",
+        "    raw = str(os.environ.get(\"SIGIL_BATCH_UNIFORM_MIN\", \"\")).strip().lower();",
+        "    if raw in [\"0\", \"off\", \"no\", \"false\"] { return 0; }",
+        "    if raw.isdigit() { return max(2, int(raw)); }",
+        f"    return {BATCH_UNIFORM_MIN};",
+        "}",
         # Validate every chunk's answer. An item is valid only if exactly one
         # result carries its id and that result is a non-empty string. Per item:
         # missing (no result), duplicate (several; all copies dropped), ill_typed
         # (empty). A result id that is not one of the chunk's items is logged as
         # unknown_id and otherwise ignored: the chunk's items are judged on their
         # own ids. A failed call fails every item of its chunk (call_error,
-        # truncated, parse_error). Returns the valid results and the failed ids.
+        # truncated, parse_error). A chunk whose valid answers are all the same
+        # (at least _batch_uniform_min of them) is listed as suspect for
+        # _batch_check; its answers stay valid until then. Returns the valid
+        # results, the failed ids and the suspect chunks.
         "def _batch_validate(nid: str, k: int, sibs: list[any]) -> dict[str, any] {",
         "    ok: dict[int, str] = {};",
         "    failed: list[int] = [];",
+        "    suspect: list[dict[str, any]] = [];",
+        "    umin = _batch_uniform_min();",
         "    for s in sibs {",
         "        ids = [int(it.id) for it in list(s.items)];",
         "        if not s.ok {",
@@ -147,8 +179,41 @@ def batch_state_src() -> list[str] {
         "        failed.extend(missing);",
         "        failed.extend(dup);",
         "        failed.extend(ill);",
+        "        vids = [iid for iid in ids if iid in ok];",
+        "        if (umin > 0) and (len(vids) >= umin) and (len(set([_batch_norm(ok[iid]) for iid in vids])) == 1) {",
+        "            suspect.append({\"chunk\": int(s.cidx), \"ids\": vids, \"probe\": vids[0], \"answer\": ok[vids[0]]});",
+        "        }",
         "    }",
-        "    return {\"ok\": ok, \"failed\": sorted(failed)};",
+        "    return {\"ok\": ok, \"failed\": sorted(failed), \"suspect\": suspect};",
+        "}",
+        # Step 6: settle every suspect chunk with the per-item answer of its first
+        # valid item (`psibs`, re-run through the per-item launcher). If that
+        # answer agrees, the chunk's answers stand and only the checked item was
+        # re-run (uniform_checked). If not, or the re-run failed, every valid item
+        # of the chunk is re-run (uniform): the checked one already was, the rest
+        # join the failed ids.
+        "def _batch_check(nid: str, k: int, sibs: list[any], v: dict[str, any], psibs: list[any]) -> dict[str, any] {",
+        "    ok: dict[int, str] = dict(v[\"ok\"]);",
+        "    failed: list[int] = list(v[\"failed\"]);",
+        "    got: dict[int, any] = {};",
+        "    for p in psibs { got[int(p.idx)] = p; }",
+        "    for u in list(v[\"suspect\"]) {",
+        "        s = [x for x in sibs if int(x.cidx) == int(u[\"chunk\"])][0];",
+        "        ids = [int(i) for i in list(u[\"ids\"])];",
+        "        pid = int(u[\"probe\"]);",
+        "        p = got.get(pid);",
+        "        heard = str(p.result) if p is not None else \"nothing\";",
+        "        if (p is not None) and bool(p.ok) and (_batch_norm(p.result) == _batch_norm(u[\"answer\"])) {",
+        "            _batch_fail(nid, k, s, [pid], \"uniform_checked\", \"all \" + str(len(ids)) + \" answers were identical; the per-item answer for item \" + str(pid) + \" agreed, so they stand\");",
+        "        } else {",
+        "            _batch_fail(nid, k, s, ids, \"uniform\", \"all \" + str(len(ids)) + \" answers were \" + repr(str(u[\"answer\"])[:80]) + \"; the per-item answer for item \" + str(pid) + \" was \" + repr(heard[:80]) + \", so every item is re-run\");",
+        "            for iid in ids {",
+        "                ok.pop(iid, None);",
+        "                if iid != pid { failed.append(iid); }",
+        "            }",
+        "        }",
+        "    }",
+        "    return {\"ok\": ok, \"failed\": sorted(failed), \"suspect\": list(v[\"suspect\"])};",
         "}",
         # Put the valid batched results and the per-item re-runs back into item
         # order, and account for the run. A re-run sibling's result is whatever
@@ -204,7 +269,7 @@ def emit_batch_slot(n: dict[str, any], b: dict[str, any], per_item: int) -> list
     out.append("}");
     out.append(f"sem {result_obj} = {_q('The result for exactly one item.')};");
     out.append(f"sem {result_obj}.id = {_q('The id of the item this result answers.')};");
-    out.append(f"sem {result_obj}.result = {_q('The result for that item alone.')};");
+    out.append(f"sem {result_obj}.result = {_q('The answer for that item alone, in the form its sub-task asks for; never a description of the work.')};");
     # max_output_retries=0: a chunk that does not convert goes to the per-item
     # fallback rather than being retried K items at a time.
     opts = "max_output_retries=0";
@@ -253,9 +318,15 @@ def emit_batch_fanout(nid: str, b: dict[str, any], fork_sib: str, fork_batch: st
         # validate every chunk, then re-run ONLY the failed items through the
         # per-item launcher: concurrently, and after the whole batch phase
         f"            _bv = _batch_validate({_q(sid)}, _bk, _bsibs);",
+        # Step 6: a chunk of identical answers first has one item re-run per
+        # item, which decides whether the rest of it is re-run too
+        "            _pids = [int(_u[\"probe\"]) for _u in list(_bv[\"suspect\"])];",
+        f"            _pfuts = [{fork_sib}(_tasks[_pi], _pi) for _pi in _pids];",
+        "            _psibs = [wait _f for _f in _pfuts];",
+        f"            _bv = _batch_check({_q(sid)}, _bk, _bsibs, _bv, _psibs);",
         f"            _ffuts = [{fork_sib}(_tasks[_fi], _fi) for _fi in list(_bv[\"failed\"])];",
         "            _fsibs = [wait _f for _f in _ffuts];",
-        f"            _results = _batch_merge({_q(sid)}, len(_tasks), _bk, _bsibs, _bv, _fsibs);",
+        f"            _results = _batch_merge({_q(sid)}, len(_tasks), _bk, _bsibs, _bv, _psibs + _fsibs);",
         "        }",
         join_line,
         "        # ----- end batched fan-out -----"

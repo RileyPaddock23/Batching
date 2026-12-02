@@ -25,6 +25,20 @@ per-item worker echoes its item, so a correct run always ends with
     truncated_empty    no text, finish_reason "length"            truncated    all 10
     truncated_partial  JSON cut off mid-value                     truncated    all 10
 
+Step 6 adds the identical-answer check (SIGIL_BATCH_UNIFORM_MIN, default 3): a
+chunk of at least that many valid answers that are all the same has its first
+valid item re-run per item; if that answer agrees the chunk stands
+(uniform_checked, 1 call), otherwise every valid item of it is re-run (uniform).
+
+    case                 reply of each chunk / per-item     min  reason            calls  left canned
+    uniform_canned       one canned line for every item     3    uniform 0-3, 4-7   8     8, 9 (chunk of 2)
+    uniform_canned_min2  the same                           2    uniform, all 3    10     none
+    uniform_off          the same                           0    -                  0     all
+    uniform_missing      canned, last result dropped        3    missing 3, 7, 9 +  9     8 (1 valid answer)
+                                                                 uniform 0-2, 4-6
+    uniform_real         "same" / per-item also "same"      3    uniform_checked    2     - (all "same")
+                                                                 0, 4
+
 A last case makes the per-item re-run itself fail for one item: that item keeps
 the per-item path's "spawn worker error" text and is counted as fallback_failed.
 
@@ -86,7 +100,10 @@ edges:
   - {from: save, to: done, modality: mandatory}
 """;
 
-glob MODE: dict[str, str] = {"batch": "valid", "item_fail": ""};
+glob MODE: dict[str, str] = {"batch": "valid", "item_fail": "", "item_reply": ""};
+
+# a report of the work instead of an answer, given to every item (Step 5b's failure)
+glob CANNED: str = "Echoed the item; output returned inline.";
 
 def responder(slot: str, args: dict[str, any]) -> any {
     if slot.endswith("_batch_worker") {
@@ -99,6 +116,9 @@ def responder(slot: str, args: dict[str, any]) -> any {
         elif m == "unknown_extra" { rows = rows + [{"id": 9000 + first, "result": "echo:stray"}]; }
         elif m == "unknown_swap" { rows[0]["id"] = 9000 + first; }
         elif m == "ill_typed" { rows[0]["result"] = "   "; }
+        elif m == "uniform_canned" { rows = [{"id": r["id"], "result": CANNED} for r in rows]; }
+        elif m == "uniform_missing" { rows = [{"id": r["id"], "result": CANNED} for r in rows][:-1]; }
+        elif m == "uniform_real" { rows = [{"id": r["id"], "result": "same"} for r in rows]; }
         elif m == "call_error" { return MockError(error=RuntimeError("provider unavailable")); }
         elif m == "parse_error" { return "Here are your results: they all look fine to me."; }
         elif m == "truncated_empty" { return MockRawResponse(content="", finish_reason="length"); }
@@ -110,6 +130,7 @@ def responder(slot: str, args: dict[str, any]) -> any {
     }
     task = str(args.get("task", ""));
     if MODE["item_fail"] and (task == MODE["item_fail"]) { return MockError(error=RuntimeError("per-item worker down")); }
+    if MODE["item_reply"] { return MODE["item_reply"]; }
     return "echo:" + task;
 }
 
@@ -127,9 +148,55 @@ glob EXPECT: dict[str, any] = {
     "truncated_partial": [{"truncated": [[0, [0, 1, 2, 3]], [1, [4, 5, 6, 7]], [2, [8, 9]]]}, 10]
 };
 
+# Step 6: [case, batch mode, per-item reply, SIGIL_BATCH_UNIFORM_MIN, reasons, fallback calls, items left canned]
+glob UNIFORM_CASES: list[any] = [
+    ["uniform_canned", "uniform_canned", "", "", {"uniform": [[0, [0, 1, 2, 3]], [1, [4, 5, 6, 7]]]}, 8, [8, 9]],
+    ["uniform_canned_min2", "uniform_canned", "", "2", {"uniform": [[0, [0, 1, 2, 3]], [1, [4, 5, 6, 7]], [2, [8, 9]]]}, 10, []],
+    ["uniform_off", "uniform_canned", "", "0", {}, 0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]],
+    ["uniform_missing", "uniform_missing", "", "", {"missing": [[0, [3]], [1, [7]], [2, [9]]], "uniform": [[0, [0, 1, 2]], [1, [4, 5, 6]]]}, 9, [8]],
+    ["uniform_real", "uniform_real", "same", "", {"uniform_checked": [[0, [0]], [1, [4]]]}, 2, []]
+];
+
 def read_log(path: str) -> list[dict[str, any]] {
     if not os.path.exists(path) { return []; }
     with open(path, encoding="utf-8") as fh { return [dict(json.loads(l)) for l in fh if l.strip()]; }
+}
+
+# One case: run the probe once with the current MODE, then check the final output,
+# the calls per slot, the fallback log and the _BATCH_STATS totals.
+def run_case(mod: any, mode: str, items: list[str], want: list[str], reasons: dict[str, any], n_fb: int, log_path: str) -> None {
+    if os.path.exists(log_path) { os.remove(log_path); }
+    before = dict(mod._BATCH_STATS);
+    m: any = KeyedMock(model_name="mockllm", responder=responder);
+    mod.run("echo the items", m, "", {"items": items});
+    with open("outputs.json", encoding="utf-8") as fh { outs = json.load(fh); }
+    assert outs == want, mode + ": final output differs from the expected per-item outputs: " + str(outs)[:300];
+    assert m.calls_by_slot.get("echo_items_batch_worker", 0) == 3, mode + ": batched calls " + str(m.calls_by_slot);
+    assert m.calls_by_slot.get("echo_items_worker", 0) == n_fb, mode + ": per-item fallback calls " + str(m.calls_by_slot) + ", expected " + str(n_fb);
+    recs = read_log(log_path);
+    fb = [r for r in recs if r["event"] == "fallback"];
+    got: dict[str, list[any]] = {};
+    for r in fb {
+        assert (r["node"], r["k"]) == ("echo_items", 4), r;
+        if r["reason"] not in got { got[r["reason"]] = []; }
+        got[r["reason"]].append([int(r["chunk"]), sorted([int(x) for x in r["ids"]])]);
+    }
+    for rs in got.keys() { got[rs] = sorted(got[rs]); }
+    assert got == reasons, mode + ": fallback records " + json.dumps(got) + ", expected " + json.dumps(reasons);
+    summ = [r for r in recs if r["event"] == "summary"];
+    assert len(summ) == 1, mode + ": expected one summary record, got " + str(summ);
+    sm = summ[0];
+    assert (sm["items"], sm["k"], sm["chunks"], sm["batched_calls"]) == (10, 4, 3, 3), sm;
+    assert (sm["fallback_calls"], sm["items_rerun"], sm["fallback_failed"]) == (n_fb, n_fb, 0), sm;
+    after = dict(mod._BATCH_STATS);
+    assert int(after["fallback_calls"]) - int(before["fallback_calls"]) == n_fb, mode + ": _BATCH_STATS fallback_calls";
+    assert int(after["items_rerun"]) - int(before["items_rerun"]) == n_fb, mode + ": _BATCH_STATS items_rerun";
+    assert int(after["batched_calls"]) - int(before["batched_calls"]) == 3, mode + ": _BATCH_STATS batched_calls";
+    # every item re-run is named by exactly one record (unknown_id names none of them)
+    named = sum([len(x[1]) for (rs, lst) in got.items() if rs != "unknown_id" for x in lst]);
+    assert named == n_fb, mode + ": records name " + str(named) + " re-run items, expected " + str(n_fb);
+    print("batch_fallback: " + mode.ljust(19) + " output ok, " + str(n_fb).rjust(2) + " per-item fallback call(s), log "
+          + (json.dumps(got) if got else "{} (no fallback)"));
 }
 
 with entry:__main__ {
@@ -150,37 +217,20 @@ with entry:__main__ {
     for mode in ["valid", "missing", "duplicate", "unknown_extra", "unknown_swap", "ill_typed",
                  "call_error", "parse_error", "truncated_empty", "truncated_partial"] {
         MODE["batch"] = mode;
-        if os.path.exists(log_path) { os.remove(log_path); }
-        before = dict(mod._BATCH_STATS);
-        m: any = KeyedMock(model_name="mockllm", responder=responder);
-        mod.run("echo the items", m, "", {"items": items});
-        with open("outputs.json", encoding="utf-8") as fh { outs = json.load(fh); }
-        assert outs == want, mode + ": final output differs from the expected per-item outputs: " + str(outs)[:300];
-        (reasons, n_fb) = (dict(EXPECT[mode][0]), int(EXPECT[mode][1]));
-        assert m.calls_by_slot.get("echo_items_batch_worker", 0) == 3, mode + ": batched calls " + str(m.calls_by_slot);
-        assert m.calls_by_slot.get("echo_items_worker", 0) == n_fb, mode + ": per-item fallback calls " + str(m.calls_by_slot) + ", expected " + str(n_fb);
-        recs = read_log(log_path);
-        fb = [r for r in recs if r["event"] == "fallback"];
-        got: dict[str, list[any]] = {};
-        for r in fb {
-            assert (r["node"], r["k"]) == ("echo_items", 4), r;
-            if r["reason"] not in got { got[r["reason"]] = []; }
-            got[r["reason"]].append([int(r["chunk"]), sorted([int(x) for x in r["ids"]])]);
-        }
-        for rs in got.keys() { got[rs] = sorted(got[rs]); }
-        assert got == reasons, mode + ": fallback records " + json.dumps(got) + ", expected " + json.dumps(reasons);
-        summ = [r for r in recs if r["event"] == "summary"];
-        assert len(summ) == 1, mode + ": expected one summary record, got " + str(summ);
-        sm = summ[0];
-        assert (sm["items"], sm["k"], sm["chunks"], sm["batched_calls"]) == (10, 4, 3, 3), sm;
-        assert (sm["fallback_calls"], sm["items_rerun"], sm["fallback_failed"]) == (n_fb, n_fb, 0), sm;
-        after = dict(mod._BATCH_STATS);
-        assert int(after["fallback_calls"]) - int(before["fallback_calls"]) == n_fb, mode + ": _BATCH_STATS fallback_calls";
-        assert int(after["items_rerun"]) - int(before["items_rerun"]) == n_fb, mode + ": _BATCH_STATS items_rerun";
-        assert int(after["batched_calls"]) - int(before["batched_calls"]) == 3, mode + ": _BATCH_STATS batched_calls";
-        print("batch_fallback: " + mode.ljust(17) + " output ok, " + str(n_fb).rjust(2) + " per-item fallback call(s), log "
-              + (json.dumps(got) if got else "{} (no fallback)"));
+        run_case(mod, mode, items, want, dict(EXPECT[mode][0]), int(EXPECT[mode][1]), log_path);
     }
+    for c in UNIFORM_CASES {
+        (label, bmode, ireply, umin, reasons, n_fb, canned) = (str(c[0]), str(c[1]), str(c[2]), str(c[3]), dict(c[4]), int(c[5]), list(c[6]));
+        MODE["batch"] = bmode;
+        MODE["item_reply"] = ireply;
+        if umin { os.environ["SIGIL_BATCH_UNIFORM_MIN"] = umin; }
+        elif "SIGIL_BATCH_UNIFORM_MIN" in os.environ { del os.environ["SIGIL_BATCH_UNIFORM_MIN"]; }
+        base = [ireply for _ in items] if ireply else list(want);
+        exp = [CANNED if i in canned else base[i] for i in range(len(items))];
+        run_case(mod, label, items, exp, reasons, n_fb, log_path);
+    }
+    MODE["item_reply"] = "";
+    if "SIGIL_BATCH_UNIFORM_MIN" in os.environ { del os.environ["SIGIL_BATCH_UNIFORM_MIN"]; }
     # the per-item re-run fails too: that item keeps the per-item path's error text
     MODE["batch"] = "call_error";
     MODE["item_fail"] = "item-05";
@@ -193,5 +243,5 @@ with entry:__main__ {
     sm2 = [r for r in read_log(log_path) if r["event"] == "summary"][0];
     assert (sm2["fallback_calls"], sm2["fallback_failed"]) == (10, 1), sm2;
     print("batch_fallback: fallback also fails for item 5 -> 'spawn worker error' kept, fallback_failed=1");
-    print("batch_fallback: ok (10 failure modes + a failing fallback)");
+    print("batch_fallback: ok (10 failure modes, 5 identical-answer cases, a failing fallback)");
 }

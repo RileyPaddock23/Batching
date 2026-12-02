@@ -1,0 +1,229 @@
+{
+ "aggregate": {
+  "review_sentiment": {
+   "20": {
+    "1": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 20.0,
+     "completion": 20.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.404,
+     "prompt": 2574.0,
+     "runs": 5
+    },
+    "2": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 10.0,
+     "completion": 260.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.3642,
+     "prompt": 4840.0,
+     "runs": 5
+    },
+    "4": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 9.0,
+     "completion": 254.0,
+     "estimated": true,
+     "fallback_rate": 0.2,
+     "items_rerun": 4.0,
+     "latency": 2.3890000000000002,
+     "prompt": 3245.0,
+     "runs": 5
+    },
+    "8": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 5.0,
+     "completion": 248.0,
+     "estimated": true,
+     "fallback_rate": 0.1,
+     "items_rerun": 2.0,
+     "latency": 2.3616,
+     "prompt": 2141.0,
+     "runs": 5
+    },
+    "all": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 1.0,
+     "completion": 242.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.3372,
+     "prompt": 1027.0,
+     "runs": 5
+    }
+   },
+   "5": {
+    "1": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 5.0,
+     "completion": 5.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.4702,
+     "prompt": 650.0,
+     "runs": 5
+    },
+    "2": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 3.0,
+     "completion": 66.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.4396,
+     "prompt": 1431.0,
+     "runs": 5
+    },
+    "4": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 3.0,
+     "completion": 65.0,
+     "estimated": true,
+     "fallback_rate": 0.2,
+     "items_rerun": 1.0,
+     "latency": 2.4164000000000003,
+     "prompt": 1144.0,
+     "runs": 5
+    },
+    "8": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 2.0,
+     "completion": 63.0,
+     "estimated": true,
+     "fallback_rate": 0.2,
+     "items_rerun": 1.0,
+     "latency": 2.4061999999999997,
+     "prompt": 721.0,
+     "runs": 5
+    },
+    "all": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 2.0,
+     "completion": 63.0,
+     "estimated": true,
+     "fallback_rate": 0.2,
+     "items_rerun": 1.0,
+     "latency": 2.4392,
+     "prompt": 721.0,
+     "runs": 5
+    }
+   },
+   "50": {
+    "1": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 50.0,
+     "completion": 50.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.4745999999999997,
+     "prompt": 6393.0,
+     "runs": 5
+    },
+    "2": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 25.0,
+     "completion": 650.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.4945999999999997,
+     "prompt": 12077.0,
+     "runs": 5
+    },
+    "4": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 23.0,
+     "completion": 636.0,
+     "estimated": true,
+     "fallback_rate": 0.2,
+     "items_rerun": 10.0,
+     "latency": 2.4422,
+     "prompt": 8298.0,
+     "runs": 5
+    },
+    "8": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 11.0,
+     "completion": 618.0,
+     "estimated": true,
+     "fallback_rate": 0.08,
+     "items_rerun": 4.0,
+     "latency": 2.4124,
+     "prompt": 4976.0,
+     "runs": 5
+    },
+    "all": {
+     "acc_max": 1.0,
+     "acc_mean": 1.0,
+     "acc_min": 1.0,
+     "calls": 1.0,
+     "completion": 604.0,
+     "estimated": true,
+     "fallback_rate": 0.0,
+     "items_rerun": 0.0,
+     "latency": 2.34,
+     "prompt": 1863.0,
+     "runs": 5
+    }
+   }
+  }
+ },
+ "falls": {
+  "review_sentiment": {
+   "by_size": {
+    "20": {
+     "k": "",
+     "threshold": 1.0,
+     "why": "no K falls below the lowest K=1 run (1.0)"
+    },
+    "5": {
+     "k": "",
+     "threshold": 1.0,
+     "why": "no K falls below the lowest K=1 run (1.0)"
+    },
+    "50": {
+     "k": "",
+     "threshold": 1.0,
+     "why": "no K falls below the lowest K=1 run (1.0)"
+    }
+   },
+   "first": ""
+  }
+ }
+}

@@ -14,7 +14,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 3 | Chunked lowering + unpacking | merged (PR #7) |
 | 4 | Validation + per-item fallback + fallback log | merged (PR #8) |
 | 5 | K parameter end to end, sweep, plots, report skeleton | merged (PR #9) |
-| 5b | Live sweep on claude-cc/haiku (1,620 calls), failure analysis, report filled | this PR |
+| 5b | Live sweep on claude-cc/haiku (1,620 calls), failure analysis, report filled | merged (PR #10) |
+| 6 | Fix Finding 8: batch `sem` asks for answers, identical-answer check; label-sorted test data (live re-run not yet run) | this PR |
 
 Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
 
@@ -30,8 +31,8 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
-| Batching regressions (0c + 1–4, on the CI line) | `jac test src/batching_tests.jac` | 24 passed |
-| Fallback scenario (new, 4, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fallback.jac` | ok |
+| Batching regressions (0c + 1–4 + 6, on the CI line) | `jac test src/batching_tests.jac` | 25 passed |
+| Fallback scenario (new, 4; Step 6 cases added, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fallback.jac` | ok |
 | Batched fan-out scenario (new, 3, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fanout.jac` | ok |
 | Batched-slot scenario (new, 2, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_slot.jac` | ok |
 | Batch-field gate scenario (new, 1, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac` | ok |
@@ -66,11 +67,12 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
    - The sibling walker turns a worker exception into a `"spawn worker error: …"` result without failing the run, so `run_one` counts these as `worker_errors`.
 6. **csv-clean's `PARALLEL` (`spawn_verifications`) has no reads, writes or `concurrency`.** It resolves to `[self.task]`, one wasted worker call, and is a negative case. The committed `examples/csv-clean/csv-clean.jac` is stale (its worker has no `max_tokens`), so the flag-off reference is always today's transpile of the `.agir`.
 7. **The cookbook has no `PARALLEL` at all** (`results/extract_concurrency.txt`). `extract_concurrency`'s `dlp` key never reports a list carry feeding a `PARALLEL` slot: both positive fixtures show `dlp: []`, while csv-clean gets 7 code-node hits. That is the gap Step 1 fills.
-8. **Batched calls sometimes describe the work instead of answering, and validation can't see it** (live sweep, Step 5b).
+8. **ADDRESSED in Step 6 (live re-run pending). Batched calls sometimes describe the work instead of answering, and validation can't see it** (live sweep, Step 5b).
    - **Examples:** "Classified sentiment; output returned inline." for all 50 items of a K = all chunk, in 2 of 5 runs; "Extracted customer email; returned inline in schema_object_wrapper." for a 5-item chunk.
    - **Why validation passes it:** the results are non-empty strings with the right ids.
    - **Likely cause:** `BATCH_SEM_RULES` keeps the per-item worker's "give a short result of what you did and where any output landed". The per-item worker carries the same sentence and never did this (0 of 750 items), but at K > 1 the model often wraps answers in a description (28–65% `wordy`) and sometimes drops the answer entirely.
-   - **Follow-ups** are in REPORT §8: reword the batch `sem`, or flag all-identical chunks. Neither is done.
+   - **Size:** 108 of the 115 wrong items in the sweep (100 of them in the two blank K = all chunks), and the reason accuracy "falls" at K = all for review_sentiment.
+   - **Fix (Step 6):** both follow-ups from REPORT §8, (a) and (b). See "Step 6 as built" and REPORT §10. Whether they work is for the live re-run to show.
 9. **Most fallbacks are whole chunks of empty results** (`ill_typed`: 145 of 151 ids).
    - **Outcome:** every re-run succeeded.
    - **Cause: not verified,** because raw replies are not recorded. A likely one: claude-cc drops `response_format`, so a differently named result field converts to the default `result: ""`, which validation catches as intended.
@@ -294,6 +296,33 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - It reads the per-run JSONs in `results/sweep-live/runs/`. They stay local and gitignored, as for the dry sweep (772 KB), and they are the only copy of the raw outputs.
 - **Plot fix:** `plots_py.py` now alternates label sides in left-to-right order, not K order. Two live panels had overlapping labels. The dry figures were re-rendered with the fix.
 
+## Step 6 as built (answers, not reports of the work)
+
+- **Why this step** (approved by the user on 2026-12-02: "do fixes 1 and 2 as step 6"):
+  - Finding 8 is the one accuracy problem the Step 5b sweep found that the design does not already repair. The per-item checks (`missing` / `duplicate` / `ill_typed`, whole-chunk errors) catch replies that are absent or malformed. They pass a reply that has the right ids and non-empty text but no answer. Every such item stays wrong.
+  - It caused 108 of the 115 wrong items, so it, not the batch size as such, set where accuracy "falls" in REPORT §7.
+  - It cannot be fixed by a stronger output schema on the Max route: claude-cc drops `response_format` (Finding 4), so the prompt is the only lever, and a prompt alone guarantees nothing. Hence two fixes: one that removes the likely cause, and a check that catches the worst form of the symptom if it remains.
+- **Fix 1: the batch `sem` asks for the answer** (`batching.jac` `BATCH_SEM_RULES`).
+  - Removed: "give a short result of what you did and where any output landed", copied in Step 2 from the per-item worker so batched and per-item results would have the same shape.
+  - Added: "Each item's result is the answer its sub-task asks for, in exactly the form the sub-task asks for: give the answer itself, never a description of what you did, how you did it or where an output went."
+  - The result field's `sem` now reads "The answer for that item alone, in the form its sub-task asks for; never a description of the work." (was "The result for that item alone.").
+  - **Why it is safe to depart from the per-item wording:** that sentence exists for tool-using workers that write files. A batched worker never has tools (the analysis rejects `has_tools`), so for it the answer is the only output.
+  - **The per-item worker's `sem` is unchanged,** so K = 1, the per-item fallback and the batching-off module (byte-identical, `golden.jac` 13/13) are untouched.
+- **Fix 2: the identical-answer check** (emitted `_batch_norm`, `_batch_uniform_min`, `_batch_check`; suspects listed by `_batch_validate`).
+  - **When:** a chunk whose valid answers are all the same after normalising case, spacing and edge punctuation, with at least `SIGIL_BATCH_UNIFORM_MIN` of them (default 3; `0`/`off` disables; a set value below 2 counts as 2).
+  - **What:** its first valid item is re-run through the per-item launcher, all such checks concurrently, after the batch phase and before the fallback phase.
+    - The per-item answer agrees: the chunk's answers stand. Log reason `uniform_checked`, naming the one checked item (one extra call).
+    - It disagrees, or the re-run failed: every valid item of the chunk is re-run. Log reason `uniform`, naming all of them (the checked one already ran; the rest join the fallback phase).
+  - **Accounting:** checked items count as re-runs (`fallback_calls`, `items_rerun`, `by_reason`), so "every re-run item is named by exactly one fallback record" still holds, and the scenario asserts it.
+  - **Why the minimum is 3, and why the check re-runs one item first:** identical answers are often correct (a run of positive reviews). Re-running every such chunk would cost K calls per chunk; the check costs one call per chunk when the answers are right, and K when they are not. At 2, every pair of equal labels would pay that one call (about a third of K = 2 chunks on 3 balanced labels, more on skewed data). In the Step 5b sweep the all-identical replies came in 50-item chunks (a 5-item chunk of reports had varied wording, which this check does not catch).
+  - **What it does not catch:** varied reports ("Extracted the customer's email from the record. Output returned inline." with a different wording per item), and chunks below the minimum. Fix 1 is the answer to those.
+- **New test data:** `fixtures/data-runs/review_sentiment.json`, the same 50 reviews sorted by label. The original data never puts the same label in a chunk of 3 or more (it was ordered to keep every prefix balanced), so it cannot show what the check costs when identical answers are correct. Sorted, 15 of 20 K = 4 chunks and 7 of 11 K = 8 chunks (summed over the three sizes), and the 5-item K = all chunk, are genuinely uniform.
+- **Tests:**
+  - `src/batching_tests.jac`: the batch `sem` carries the answer instruction and not the report sentence, while the per-item `sem` still does; the fan-out runs validate → check → fallback → merge in that order; the runtime helpers are emitted. 25 passed.
+  - `scenarios/batch_fallback.jac`: five new cases (canned replies at the default minimum, at 2, with the check off; canned replies with a missing result; correct identical answers), each checking the outputs, calls per slot, log records and `_BATCH_STATS`.
+  - Dry sweep on the sorted data (`results/sweep-dry-runs/`): pass rate 1.0 everywhere; the checks add exactly the expected calls (K = 4: 13 → 23 at 50 items; K = 8: 7 → 11; K = all at 5 items: 1 → 2).
+- **Not done here:** the live re-run. It needs approval (see the PR); REPORT §10 says what it should show.
+
 ## Bench layout
 
 See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag_off.json` the flag-off hashes, `tools/` the report, golden, mock and runner tools, and `results/` the committed outputs.
@@ -305,4 +334,4 @@ See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag
 3. ~~Departures~~: `truncated` is reported after all (Step 4); the batch `sem` without the "ONE parallel worker" sentence stands (Step 2).
 4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
 5. Where is the course staff's frozen program set (needed in Step 5)? Still unknown: the live sweep covers the two development fixtures only.
-6. Should the descriptive-answer failure mode (Finding 8) be fixed in a further step? REPORT §8 lists options (a) reword the batch `sem`, (b) flag all-identical chunks, (c) program-supplied answer checks. Each needs another live run to measure.
+6. ~~Fix the descriptive-answer failure mode (Finding 8)?~~ Yes: (a) and (b) in Step 6. (c), program-supplied answer checks, is not planned: it needs a new IR field. The live re-run that measures Step 6 still needs approval.

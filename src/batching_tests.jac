@@ -408,7 +408,7 @@ test "the batched fan-out picks K at run time, chunks through the batched slot a
                "            _bv = _batch_validate(\"label_reviews\", _bk, _bsibs);",
                "            _ffuts = [_fork_sib_label_reviews(_tasks[_fi], _fi) for _fi in list(_bv[\"failed\"])];",
                "            _fsibs = [wait _f for _f in _ffuts];",
-               "            _results = _batch_merge(\"label_reviews\", len(_tasks), _bk, _bsibs, _bv, _fsibs);",
+               "            _results = _batch_merge(\"label_reviews\", len(_tasks), _bk, _bsibs, _bv, _psibs + _fsibs);",
                "        self.labels = list(_as_list_carry(_results));"] {
         assert ln in block.split("\n"), ln;
     }
@@ -480,16 +480,45 @@ test "the batched slot has id-tagged item and result objects and a typed list si
     assert ("def " + d["batch_worker"] + "(items: list[" + d["item_obj"] + "]) -> list[" + d["result_obj"] + "]") in src;
 }
 
-test "the batched slot's sem keeps the node doc and the result instruction, without the ONE-worker sentence" {
+test "the batched slot's sem keeps the node doc and asks for answers, without the ONE-worker sentence" {
     src = _lower(_fixture("field_extract"), "field_extract", "1");
     sem_line = [ln for ln in src.split("\n") if ln.startswith("sem extract_emails_batch_worker = ")][0];
     doc = "From this one customer record, extract the customer's own email address. Ignore company addresses such as support, sales, billing or no-reply. Answer with the email address only, in lowercase.";
     assert sem_line == "sem extract_emails_batch_worker = \"" + doc + " " + BATCH_SEM_RULES + "\";", sem_line;
     assert "You are ONE parallel worker" not in sem_line;
     for phrase in ["exactly one result per input item", "id copied unchanged", "Do not merge, split, skip, reorder or invent items",
-                   "short result of what you did and where any output landed"] {
+                   "the answer its sub-task asks for", "never a description of what you did"] {
         assert phrase in sem_line, phrase;
     }
+    # Step 6: the per-item worker's "short result of what you did and where any
+    # output landed" led batched calls to report the work instead of answering
+    # (Step 5b); the batched sem no longer carries it, the per-item sem still does
+    for phrase in ["short result of what you did", "where any output landed"] {
+        assert phrase not in sem_line, phrase;
+    }
+    assert "sem ExtractEmailsBatchResult.result = \"The answer for that item alone, in the form its sub-task asks for; never a description of the work.\";" in src.split("\n");
+    item_sem = [ln for ln in src.split("\n") if ln.startswith("sem extract_emails_worker = ")][0];
+    assert "short result of what you did and where any output landed" in item_sem, item_sem;
+}
+
+test "a chunk of identical answers is checked against one per-item answer before it stands" {
+    src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
+    block = src[src.index("        # ----- batched fan-out (SIGIL_BATCH) -----"):src.index("        # ----- end batched fan-out -----")];
+    # validate, then the per-item check of each suspect chunk, then the re-runs, then the merge
+    order = ["_bv = _batch_validate(", "_pids = [int(_u[\"probe\"]) for _u in list(_bv[\"suspect\"])];",
+             "_pfuts = [_fork_sib_label_reviews(_tasks[_pi], _pi) for _pi in _pids];", "_psibs = [wait _f for _f in _pfuts];",
+             "_bv = _batch_check(\"label_reviews\", _bk, _bsibs, _bv, _psibs);", "_ffuts = [_fork_sib_label_reviews(",
+             "_results = _batch_merge(\"label_reviews\", len(_tasks), _bk, _bsibs, _bv, _psibs + _fsibs);"];
+    at = [block.index(o) for o in order];
+    assert at == sorted(at), order;
+    lines = src.split("\n");
+    for d in ["def _batch_norm(s: any) -> str {", "def _batch_uniform_min() -> int {",
+              "    return 3;",
+              "def _batch_check(nid: str, k: int, sibs: list[any], v: dict[str, any], psibs: list[any]) -> dict[str, any] {",
+              "    raw = str(os.environ.get(\"SIGIL_BATCH_UNIFORM_MIN\", \"\")).strip().lower();"] {
+        assert d in lines, d;
+    }
+    assert ("visit" not in block) and ("disengage" not in block), block;
 }
 
 test "the batched budget scales the per-item budget by K, with overheads and a cap" {
