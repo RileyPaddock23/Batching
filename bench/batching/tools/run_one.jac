@@ -28,7 +28,7 @@ import time;
 import hashlib;
 import importlib;
 import from jaclang.byllm.lib { Model }
-import from keyed_mock { KeyedMock }
+import from src.compiler.mechanical.scenarios.keyed_mock { KeyedMock }
 import from src.compiler.mechanical.compiler { transpile_ir }
 import from src.sigil_observe { install as install_observe }
 import from src.sigil_claude_cc { install as install_claude_cc, is_claude_cc }

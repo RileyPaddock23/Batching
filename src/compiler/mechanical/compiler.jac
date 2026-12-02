@@ -289,6 +289,12 @@ def _spawn_worker(nid: any) -> str {
     return _safe(str(nid)) + "_worker";
 }
 
+# The module-level function that launches ONE sibling of a PARALLEL node. See the
+# PARALLEL branch of _emit_walker for why the launch cannot be inlined.
+def _spawn_fork(nid: any) -> str {
+    return "_fork_sib_" + _safe(str(nid));
+}
+
 def _q(s: any) -> str {
     t = "" if s is None else str(s);
     t = t.replace("\\", "\\\\");
@@ -2795,7 +2801,8 @@ def _emit_walker(ir: any) -> list[any] {
             # I/O-bound worker cognition; N workers finish in ~1x wall-clock, not Nx.
             sib_name = str(name) + _camel(nid) + "Sib";   # name is already CamelCase
             worker = _spawn_worker(nid);
-            spawn_sibs.append([sib_name, worker]);
+            fork = _spawn_fork(nid);
+            spawn_sibs.append([sib_name, worker, fork]);
             conc = _dict(n.get("concurrency"));
             iso = str(conc.get("isolation") or "shared_read");
             # Fan-out source: a list-typed read carry (data-parallel) > a literal
@@ -2813,7 +2820,14 @@ def _emit_walker(ir: any) -> list[any] {
             }
             body.append(f"        # PARALLEL {nid}: fan out workers concurrently (isolation: {iso}; siblings write-isolated by idx, worktree isolation deferred to host runtime)");
             body.append(f"        _tasks = {tasks_expr};");
-            body.append(f"        _futs = [flow (root spawn {sib_name}(task=_t, idx=_i)) for (_i, _t) in enumerate(_tasks)];");
+            # Each sibling is launched by a call to its own fork function, never by
+            # `flow` inline in the comprehension. jac lowers `flow X` to
+            # thread_run(lambda: X): the lambda closes over `_t`/`_i` by reference,
+            # and a sibling still queued when the comprehension finishes (the pool
+            # has min(32, cpu+4) threads) read the LAST item. Measured: 50 items
+            # reached the worker as 17 distinct inputs. A function parameter is
+            # bound per call, so every sibling keeps its own item.
+            body.append(f"        _futs = [{fork}(_t, _i) for (_i, _t) in enumerate(_tasks)];");
             body.append("        _sibs = [wait _f for _f in _futs];");
             agg = str(writes[0]) if writes else "";
             if agg and (agg in ckeys) {
@@ -2905,6 +2919,13 @@ def _emit_walker(ir: any) -> list[any] {
         out.append("            self.ok = False;");
         out.append("        }");
         out.append("    }");
+        out.append("}");
+        # The launcher the fan-out calls once per sub-task (see the PARALLEL
+        # branch): `t`/`i` are this call's own parameters, so the deferred `flow`
+        # body cannot see a later sub-task's values.
+        out.append("");
+        out.append(f"def {spp[2]}(t: str, i: int) -> any {{");
+        out.append(f"    return flow (root spawn {spp[0]}(task=t, idx=i));");
         out.append("}");
     }
     return [_j("\n", out), name];
