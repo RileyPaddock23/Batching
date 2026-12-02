@@ -12,8 +12,8 @@ slot return equivalent answers. For each (N, K) it checks that
     which a late-bound launcher would hand the wrong items);
   * both join kinds agree: a list carry and a text carry ("\\n\\n"-joined).
 
-The unpacking is strict: a chunk answering with a missing, duplicate or unknown
-id, or a chunk whose reply does not convert, stops the run with the reason.
+Every reply here is valid, so no item falls back; the failure modes and the
+per-item fallback are scenarios/batch_fallback.jac.
 
     jac run --no-serve src/compiler/mechanical/scenarios/batch_fanout.jac
 """
@@ -73,19 +73,9 @@ edges:
   - {from: save, to: done, modality: mandatory}
 """;
 
-# What the mock does to a batched chunk: echo it, or break it on purpose.
-glob MODE: dict[str, str] = {"batch": "echo"};
-
 def responder(slot: str, args: dict[str, any]) -> any {
     if slot.endswith("_batch_worker") {
-        its = list(args.get("items") or []);
-        rows = [{"id": int(it.id), "result": "echo:" + str(it.item)} for it in its];
-        m = MODE["batch"];
-        if m == "drop" and rows { rows = rows[:-1]; }
-        elif m == "dup" and rows { rows = rows + [rows[0]]; }
-        elif m == "unknown" and rows { rows[0]["id"] = 9999; }
-        elif m == "garbage" { return "not a list of results"; }
-        return rows;
+        return [{"id": int(it.id), "result": "echo:" + str(it.item)} for it in list(args.get("items") or [])];
     }
     return "echo:" + str(args.get("task", ""));
 }
@@ -145,17 +135,5 @@ with entry:__main__ {
                   + " (batched calls " + str([expected_batch_calls(n, k) for k in ks]) + ")");
         }
     }
-    # strict unpacking: an unmappable chunk stops the run with the reason
-    on_list = importlib.import_module("probe_list_on");
-    items10 = ["item-" + str(i).zfill(2) for i in range(10)];
-    for (mode, needle) in [("drop", "missing, duplicate or unknown ids"), ("dup", "missing, duplicate or unknown ids"),
-                           ("unknown", "missing, duplicate or unknown ids"), ("garbage", "failed")] {
-        MODE["batch"] = mode;
-        raised = "";
-        try { run_once(on_list, items10, "4"); } except Exception as e { raised = str(e); }
-        assert needle in raised, mode + ": expected the run to fail loudly with '" + needle + "', got: " + raised[:300];
-        print("batch_fanout: strict unpacking, " + mode + " -> run fails: " + raised[:110]);
-    }
-    MODE["batch"] = "echo";
     print("batch_fanout: ok (" + str(checked) + " batched runs matched the unbatched program)");
 }

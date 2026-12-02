@@ -4,9 +4,21 @@
  "run": 0,
  "mode": "dry",
  "model": "KeyedMock (dry)",
- "batch": "1",
+ "batch": {
+  "stats": {
+   "batched_calls": 5,
+   "batched_items": 20,
+   "fallback_calls": 0,
+   "items_rerun": 0,
+   "fallback_failed": 0,
+   "by_reason": {}
+  },
+  "fallback_events": [],
+  "items_rerun": 0,
+  "fallback_rate": 0.0
+ },
  "k": "4",
- "lowered_sha12": "173808f862bb",
+ "lowered_sha12": "bd124ccc1605",
  "cpu_count": 12,
  "calls": {
   "total": 5,
@@ -19,37 +31,37 @@
   "arg_log": [
    {
     "slot": "label_reviews_batch_worker",
-    "thread": 130219115538112,
+    "thread": 137366469600960,
     "args": {
      "items": "[LabelReviewsBatchItem(id=4, item=\"[r05] Comfortable enough to wear all day at t"
     }
    },
    {
     "slot": "label_reviews_batch_worker",
-    "thread": 130219107145408,
-    "args": {
-     "items": "[LabelReviewsBatchItem(id=8, item='[r09] Does what it says. Nothing more, nothin"
-    }
-   },
-   {
-    "slot": "label_reviews_batch_worker",
-    "thread": 130219098752704,
-    "args": {
-     "items": "[LabelReviewsBatchItem(id=12, item='[r13] Half the screws were missing and the i"
-    }
-   },
-   {
-    "slot": "label_reviews_batch_worker",
-    "thread": 130219123930816,
+    "thread": 137366477993664,
     "args": {
      "items": "[LabelReviewsBatchItem(id=0, item='[r01] Arrived two days early and the blender "
     }
    },
    {
     "slot": "label_reviews_batch_worker",
-    "thread": 130219090360000,
+    "thread": 137366444422848,
     "args": {
      "items": "[LabelReviewsBatchItem(id=16, item='[r17] Worth every penny. The knife is still "
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 137366452815552,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=12, item='[r13] Half the screws were missing and the i"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 137366461208256,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=8, item='[r09] Does what it says. Nothing more, nothin"
     }
    }
   ]
@@ -59,7 +71,7 @@
   "prompt": 2505,
   "completion": 250
  },
- "latency_s": 2.344,
+ "latency_s": 2.397,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

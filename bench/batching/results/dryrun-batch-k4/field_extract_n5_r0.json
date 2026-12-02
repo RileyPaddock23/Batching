@@ -4,9 +4,21 @@
  "run": 0,
  "mode": "dry",
  "model": "KeyedMock (dry)",
- "batch": "1",
+ "batch": {
+  "stats": {
+   "batched_calls": 2,
+   "batched_items": 5,
+   "fallback_calls": 0,
+   "items_rerun": 0,
+   "fallback_failed": 0,
+   "by_reason": {}
+  },
+  "fallback_events": [],
+  "items_rerun": 0,
+  "fallback_rate": 0.0
+ },
  "k": "4",
- "lowered_sha12": "9483524035ce",
+ "lowered_sha12": "88007d8c54c5",
  "cpu_count": 12,
  "calls": {
   "total": 2,
@@ -19,16 +31,16 @@
   "arg_log": [
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 134866498741952,
+    "thread": 130620556572352,
     "args": {
-     "items": "[ExtractEmailsBatchItem(id=4, item='[c05] From: lena.k@posteo.de. Subject: damag"
+     "items": "[ExtractEmailsBatchItem(id=0, item='[c01] Order #4471 for Dana Whitfield shipped"
     }
    },
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 134866507134656,
+    "thread": 130620548179648,
     "args": {
-     "items": "[ExtractEmailsBatchItem(id=0, item='[c01] Order #4471 for Dana Whitfield shipped"
+     "items": "[ExtractEmailsBatchItem(id=4, item='[c05] From: lena.k@posteo.de. Subject: damag"
     }
    }
   ]
@@ -38,7 +50,7 @@
   "prompt": 996,
   "completion": 98
  },
- "latency_s": 2.328,
+ "latency_s": 2.484,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

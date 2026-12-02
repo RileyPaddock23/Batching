@@ -4,9 +4,21 @@
  "run": 0,
  "mode": "dry",
  "model": "KeyedMock (dry)",
- "batch": "1",
+ "batch": {
+  "stats": {
+   "batched_calls": 2,
+   "batched_items": 5,
+   "fallback_calls": 0,
+   "items_rerun": 0,
+   "fallback_failed": 0,
+   "by_reason": {}
+  },
+  "fallback_events": [],
+  "items_rerun": 0,
+  "fallback_rate": 0.0
+ },
  "k": "4",
- "lowered_sha12": "173808f862bb",
+ "lowered_sha12": "bd124ccc1605",
  "cpu_count": 12,
  "calls": {
   "total": 2,
@@ -19,14 +31,14 @@
   "arg_log": [
    {
     "slot": "label_reviews_batch_worker",
-    "thread": 129040853759680,
+    "thread": 135273750984384,
     "args": {
      "items": "[LabelReviewsBatchItem(id=0, item='[r01] Arrived two days early and the blender "
     }
    },
    {
     "slot": "label_reviews_batch_worker",
-    "thread": 129040845366976,
+    "thread": 135273742591680,
     "args": {
      "items": "[LabelReviewsBatchItem(id=4, item=\"[r05] Comfortable enough to wear all day at t"
     }
@@ -38,7 +50,7 @@
   "prompt": 935,
   "completion": 64
  },
- "latency_s": 2.304,
+ "latency_s": 2.575,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

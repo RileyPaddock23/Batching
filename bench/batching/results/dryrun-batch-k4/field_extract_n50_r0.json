@@ -4,9 +4,21 @@
  "run": 0,
  "mode": "dry",
  "model": "KeyedMock (dry)",
- "batch": "1",
+ "batch": {
+  "stats": {
+   "batched_calls": 13,
+   "batched_items": 50,
+   "fallback_calls": 0,
+   "items_rerun": 0,
+   "fallback_failed": 0,
+   "by_reason": {}
+  },
+  "fallback_events": [],
+  "items_rerun": 0,
+  "fallback_rate": 0.0
+ },
  "k": "4",
- "lowered_sha12": "9483524035ce",
+ "lowered_sha12": "88007d8c54c5",
  "cpu_count": 12,
  "calls": {
   "total": 13,
@@ -19,93 +31,93 @@
   "arg_log": [
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 131957050570432,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=0, item='[c01] Order #4471 for Dana Whitfield shipped"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956964587200,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=8, item='[c09] Subscription renewed for kim.minji@nav"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956922623680,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=28, item='[c29] Trial extended for 14 days for user a"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956931016384,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=24, item=\"[c25] Billing dispute from omar.haddad@inbo"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956914230976,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=32, item='[c33] Duplicate account merged into igor.pe"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956947801792,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=16, item='[c17] Bulk order inquiry from Fatima Zahra,"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956956194496,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=12, item=\"[c13] Feedback form: 'Great service!' submi"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131956343822016,
-    "args": {
-     "items": "[ExtractEmailsBatchItem(id=44, item='[c45] Event tickets for Kofi Boateng were s"
-    }
-   },
-   {
-    "slot": "extract_emails_batch_worker",
-    "thread": 131957042177728,
+    "thread": 128091263329984,
     "args": {
      "items": "[ExtractEmailsBatchItem(id=4, item='[c05] From: lena.k@posteo.de. Subject: damag"
     }
    },
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 131956939409088,
+    "thread": 128090881648320,
     "args": {
-     "items": "[ExtractEmailsBatchItem(id=20, item='[c21] Ana Pereira wants a size exchange. He"
+     "items": "[ExtractEmailsBatchItem(id=24, item=\"[c25] Billing dispute from omar.haddad@inbo"
     }
    },
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 131956352214720,
+    "thread": 128090864862912,
     "args": {
-     "items": "[ExtractEmailsBatchItem(id=40, item='[c41] Refund approved for Emma Johansson (e"
+     "items": "[ExtractEmailsBatchItem(id=32, item='[c33] Duplicate account merged into igor.pe"
     }
    },
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 131956335429312,
+    "thread": 128091254937280,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=8, item='[c09] Subscription renewed for kim.minji@nav"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090873255616,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=28, item='[c29] Trial extended for 14 days for user a"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128091238151872,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=16, item='[c17] Bulk order inquiry from Fatima Zahra,"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090856470208,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=36, item='[c37] Recall notice acknowledged by kwame.m"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090353170112,
     "args": {
      "items": "[ExtractEmailsBatchItem(id=48, item='[c49] Invoice dispute opened by Pablo Ruiz,"
     }
    },
    {
     "slot": "extract_emails_batch_worker",
-    "thread": 131956360607424,
+    "thread": 128091246544576,
     "args": {
-     "items": "[ExtractEmailsBatchItem(id=36, item='[c37] Recall notice acknowledged by kwame.m"
+     "items": "[ExtractEmailsBatchItem(id=12, item=\"[c13] Feedback form: 'Great service!' submi"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090848077504,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=40, item='[c41] Refund approved for Emma Johansson (e"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128091271722688,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=0, item='[c01] Order #4471 for Dana Whitfield shipped"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090839684800,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=44, item='[c45] Event tickets for Kofi Boateng were s"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 128090890041024,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=20, item='[c21] Ana Pereira wants a size exchange. He"
     }
    }
   ]
@@ -115,7 +127,7 @@
   "prompt": 7016,
   "completion": 966
  },
- "latency_s": 2.435,
+ "latency_s": 2.371,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

@@ -405,7 +405,10 @@ test "the batched fan-out picks K at run time, chunks through the batched slot a
                "            _BATCH_K[\"label_reviews\"] = _bk;",
                "                if len(_cur) >= _bk { _chunks.append(_batch_payload(_cur)); _cur = []; }",
                "            _bfuts = [_fork_batch_label_reviews(_c, _ci) for (_ci, _c) in enumerate(_chunks)];",
-               "            _results = _batch_unpack_strict(\"label_reviews\", len(_tasks), _bsibs);",
+               "            _bv = _batch_validate(\"label_reviews\", _bk, _bsibs);",
+               "            _ffuts = [_fork_sib_label_reviews(_tasks[_fi], _fi) for _fi in list(_bv[\"failed\"])];",
+               "            _fsibs = [wait _f for _f in _ffuts];",
+               "            _results = _batch_merge(\"label_reviews\", len(_tasks), _bk, _bsibs, _bv, _fsibs);",
                "        self.labels = list(_as_list_carry(_results));"] {
         assert ln in block.split("\n"), ln;
     }
@@ -415,12 +418,30 @@ test "the batched fan-out picks K at run time, chunks through the batched slot a
     assert rest.index("visit [-->][?:SaveLabels];") < rest.index("\n    }"), "the successor visit no longer follows the fan-out";
 }
 
+test "failed items fall back only after the whole batch phase, through the per-item launcher" {
+    src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
+    block = src[src.index("        # ----- batched fan-out (SIGIL_BATCH) -----"):src.index("        # ----- end batched fan-out -----")];
+    # every chunk is waited on, then validated, then the failed ones re-run, then merged
+    order = ["_bsibs = [wait _f for _f in _bfuts];", "_bv = _batch_validate(", "_ffuts = [_fork_sib_label_reviews(",
+             "_fsibs = [wait _f for _f in _ffuts];", "_results = _batch_merge("];
+    at = [block.index(o) for o in order];
+    assert at == sorted(at), order;
+    # the runtime carries the validator, the error classifier, the log and the totals
+    for d in ["def _batch_validate(nid: str, k: int, sibs: list[any]) -> dict[str, any] {",
+              "def _batch_error_reason(e: any) -> str {", "def _batch_log(rec: dict[str, any]) -> None {",
+              "def _batch_merge(nid: str, n: int, k: int, sibs: list[any], v: dict[str, any], fsibs: list[any]) -> list[str] {"] {
+        assert d in src.split("\n"), d;
+    }
+    assert "_batch_unpack_strict" not in src;
+}
+
 test "a chunk crosses the flow boundary as a string, and its walker calls the batched slot once" {
     src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
     for ln in ["walker ReviewSentimentLabelReviewsBatchSib {", "    has payload: str = \"[]\";",
                "    has results: list[LabelReviewsBatchResult] = [];",
                "            self.items = [LabelReviewsBatchItem(id=int(_p[0]), item=str(_p[1])) for _p in _batch_payload_rows(self.payload)];",
                "            self.results = list(label_reviews_batch_worker(self.items));",
+               "            self.reason = _batch_error_reason(_e);",
                "def _fork_batch_label_reviews(payload: str, c: int) -> any {",
                "    return flow (root spawn ReviewSentimentLabelReviewsBatchSib(payload=payload, cidx=c));"] {
         assert ln in src.split("\n"), ln;
