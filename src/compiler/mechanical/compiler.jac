@@ -26,7 +26,7 @@ import from .toolib { builtin, builtin_names, builtin_catalogue }
 import from .envbind { extract_manifest, preflight_src, runpy_src, exec_subprocess_tools }
 import from .pyembed { embed_py_blocks }
 import from .concurrency { annotate_batch }
-import from .batching { batch_active, batch_state_src, batch_state_end, emit_batch_slot }
+import from .batching { batch_active, batch_state_src, batch_state_end, emit_batch_slot, emit_batch_fanout, emit_batch_sib }
 import from ...sigil_agir_yaml { load_agir }
 import from ...sigil_ais { PSEUDO_TOOLS }
 import glob as _glob;
@@ -336,6 +336,11 @@ def _spawn_worker(nid: any) -> str {
 # PARALLEL branch of _emit_walker for why the launch cannot be inlined.
 def _spawn_fork(nid: any) -> str {
     return "_fork_sib_" + _safe(str(nid));
+}
+
+# The launcher of one CHUNK of a batched PARALLEL node (batching.jac).
+def _spawn_batch_fork(nid: any) -> str {
+    return "_fork_batch_" + _safe(str(nid));
 }
 
 def _q(s: any) -> str {
@@ -762,6 +767,22 @@ def _emit_record_obj(out: list[any], nid: any, fields: list[str], types: any) ->
     for f in fields { out.append(f"    has {f}: str = \"\";"); }
     out.append("}");
     return name;
+}
+
+# The join of a PARALLEL node's sibling results into its write carry: a text
+# carry gets the results "\n\n"-joined, any other declared carry takes the list
+# through _assign_carry, and with no write carry the list is kept as
+# `_spawn_results`. `str_list` is the results as a list of strings, `raw_list`
+# the results as they are. Shared by the per-item fan-out and the batched one
+# (batching.jac), so both write the carry identically.
+def _parallel_join(agg: str, str_list: str, raw_list: str, carries: any, types: any, ckeys: any) -> str {
+    if agg and (agg in ckeys) {
+        if str(_jac_type(carries[agg].get("type"), types)[0]) == "str" {
+            return f"        self.{_safe(agg)} = \"\\n\\n\".join({str_list});";
+        }
+        return _assign_carry(agg, raw_list, carries, types);
+    }
+    return f"        _spawn_results = {raw_list};";
 }
 
 def _assign_carry(tgt: any, expr: str, carries: any, types: any) -> str {
@@ -2860,7 +2881,10 @@ def _emit_walker(ir: any) -> list[any] {
             sib_name = str(name) + _camel(nid) + "Sib";   # name is already CamelCase
             worker = _spawn_worker(nid);
             fork = _spawn_fork(nid);
-            spawn_sibs.append([sib_name, worker, fork]);
+            # Batching (SIGIL_BATCH; batching.jac): a node the pre-pass marked
+            # eligible fans out in chunks of K through its batched slot instead.
+            bat = batch_active(n, carries) if _batch_enabled() else None;
+            spawn_sibs.append([sib_name, worker, fork, bat, str(name) + _camel(nid) + "BatchSib", _spawn_batch_fork(nid)]);
             conc = _dict(n.get("concurrency"));
             iso = str(conc.get("isolation") or "shared_read");
             # Fan-out source: a list-typed read carry (data-parallel) > a literal
@@ -2878,24 +2902,23 @@ def _emit_walker(ir: any) -> list[any] {
             }
             body.append(f"        # PARALLEL {nid}: fan out workers concurrently (isolation: {iso}; siblings write-isolated by idx, worktree isolation deferred to host runtime)");
             body.append(f"        _tasks = {tasks_expr};");
-            # Each sibling is launched by a call to its own fork function, never by
-            # `flow` inline in the comprehension. jac lowers `flow X` to
-            # thread_run(lambda: X): the lambda closes over `_t`/`_i` by reference,
-            # and a sibling still queued when the comprehension finishes (the pool
-            # has min(32, cpu+4) threads) read the LAST item. Measured: 50 items
-            # reached the worker as 17 distinct inputs. A function parameter is
-            # bound per call, so every sibling keeps its own item.
-            body.append(f"        _futs = [{fork}(_t, _i) for (_i, _t) in enumerate(_tasks)];");
-            body.append("        _sibs = [wait _f for _f in _futs];");
             agg = str(writes[0]) if writes else "";
-            if agg and (agg in ckeys) {
-                if str(_jac_type(carries[agg].get("type"), types)[0]) == "str" {
-                    body.append(f"        self.{_safe(agg)} = \"\\n\\n\".join([str(_s.result) for _s in _sibs]);");
-                } else {
-                    body.append(_assign_carry(agg, "[_s.result for _s in _sibs]", carries, types));
-                }
+            if bat {
+                # chunks of K through the batched slot, unpacked by id into item
+                # order, then the SAME join over `_results`
+                body.extend(emit_batch_fanout(nid, bat, fork, _spawn_batch_fork(nid),
+                                              _parallel_join(agg, "[str(_r) for _r in _results]", "_results", carries, types, ckeys)));
             } else {
-                body.append("        _spawn_results = [_s.result for _s in _sibs];");
+                # Each sibling is launched by a call to its own fork function, never by
+                # `flow` inline in the comprehension. jac lowers `flow X` to
+                # thread_run(lambda: X): the lambda closes over `_t`/`_i` by reference,
+                # and a sibling still queued when the comprehension finishes (the pool
+                # has min(32, cpu+4) threads) read the LAST item. Measured: 50 items
+                # reached the worker as 17 distinct inputs. A function parameter is
+                # bound per call, so every sibling keeps its own item.
+                body.append(f"        _futs = [{fork}(_t, _i) for (_i, _t) in enumerate(_tasks)];");
+                body.append("        _sibs = [wait _f for _f in _futs];");
+                body.append(_parallel_join(agg, "[str(_s.result) for _s in _sibs]", "[_s.result for _s in _sibs]", carries, types, ckeys));
             }
         } elif ntype == "COMPUTE" {
             stC = _node_tool(ir, nid, n);
@@ -2985,6 +3008,8 @@ def _emit_walker(ir: any) -> list[any] {
         out.append(f"def {spp[2]}(t: str, i: int) -> any {{");
         out.append(f"    return flow (root spawn {spp[0]}(task=t, idx=i));");
         out.append("}");
+        # a batched node's chunk walker and launcher (batching.jac)
+        if spp[3] { out.extend(emit_batch_sib(str(spp[4]), spp[3], str(spp[5]))); }
     }
     return [_j("\n", out), name];
 }

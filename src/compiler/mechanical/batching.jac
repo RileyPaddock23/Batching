@@ -48,7 +48,49 @@ def batch_active(n: any, carries: any) -> any {
 def batch_state_src() -> list[str] {
     return [
         "# ----- batching runtime (SIGIL_BATCH) -----",
-        "glob _BATCH_K: dict[str, int] = {};"
+        "glob _BATCH_K: dict[str, int] = {};",
+        # The K a batched fan-out runs with: SIGIL_BATCH_K at run time (a count,
+        # or "all" for one call over every item), else the IR's k. 1 or less runs
+        # the per-item path, which stays in the module for exactly that.
+        "def _batch_k(k_default: int, n: int) -> int {",
+        "    import os;",
+        "    raw = str(os.environ.get(\"SIGIL_BATCH_K\", \"\")).strip().lower();",
+        "    k = k_default;",
+        "    if raw == \"all\" { k = n; }",
+        "    elif raw.isdigit() and (int(raw) > 0) { k = int(raw); }",
+        "    return max(1, k);",
+        "}",
+        # A chunk crosses the `flow` boundary as a JSON string of [id, item]
+        # pairs: jac 0.40's ownership check lets only deep-immutable values
+        # (int/float/bool/str/bytes, or imm/moved ones) into a flow, and a list of
+        # objects is neither. The chunk walker rebuilds its typed items.
+        "def _batch_payload(rows: list[list[any]]) -> str {",
+        "    import json;",
+        "    return json.dumps(rows);",
+        "}",
+        "def _batch_payload_rows(payload: str) -> list[list[any]] {",
+        "    import json;",
+        "    return list(json.loads(payload));",
+        "}",
+        # Put every chunk's results back into item order. STRICT: a failed chunk,
+        # or a chunk whose result ids are not exactly its item ids (missing,
+        # duplicated or unknown), stops the run with the reason rather than
+        # producing a silently wrong carry.
+        "def _batch_unpack_strict(nid: str, n: int, sibs: list[any]) -> list[str] {",
+        "    out: list[str] = [\"\"] * n;",
+        "    for s in sibs {",
+        "        if not s.ok {",
+        "            raise RuntimeError(\"batched PARALLEL \" + nid + \": chunk \" + str(s.cidx) + \" failed: \" + str(s.error));",
+        "        }",
+        "        want = sorted([int(it.id) for it in list(s.items)]);",
+        "        got = sorted([int(r.id) for r in list(s.results)]);",
+        "        if got != want {",
+        "            raise RuntimeError(\"batched PARALLEL \" + nid + \": chunk \" + str(s.cidx) + \" answered ids \" + str(got) + \" for items \" + str(want) + \" (missing, duplicate or unknown ids)\");",
+        "        }",
+        "        for r in list(s.results) { out[int(r.id)] = str(r.result); }",
+        "    }",
+        "    return out;",
+        "}"
     ];
 }
 
@@ -96,4 +138,80 @@ def emit_batch_slot(n: dict[str, any], b: dict[str, any], per_item: int) -> list
     out.append(f"sem {bw} = {_q((doc + ' ' if doc else '') + BATCH_SEM_RULES)};");
     out.append(f"# ----- end batched slot {nid} -----");
     return out;
+}
+
+# The fan-out of a batched node: the body lines that replace the per-item
+# launch-and-join in the node's walker ability. `fork_sib` is the per-item
+# launcher (kept for K <= 1), `fork_batch` the chunk launcher, `join_line` the
+# node's join written over `_results` (compiler._parallel_join, so the batched and
+# per-item paths join identically). The words "visit"/"disengage" must never
+# appear here: the walker emitter skips a node's successor visits when its body
+# mentions them.
+def emit_batch_fanout(nid: str, b: dict[str, any], fork_sib: str, fork_batch: str, join_line: str) -> list[str] {
+    import from .compiler { _q, _safe }
+    sid = str(_safe(nid));
+    k = int(b.get("k") or 1);
+    return [
+        f"        # ----- batched fan-out (SIGIL_BATCH) -----",
+        "        _results: list[str] = [];",
+        f"        _bk = _batch_k({k}, len(_tasks));",
+        "        if _bk <= 1 {",
+        f"            _futs = [{fork_sib}(_t, _i) for (_i, _t) in enumerate(_tasks)];",
+        "            _sibs = [wait _f for _f in _futs];",
+        "            _results = [_s.result for _s in _sibs];",
+        "        } else {",
+        # the K every chunk's budget is computed from (one value for the whole
+        # batch phase: llm(...) writes its params onto the shared llm object)
+        f"            _BATCH_K[{_q(sid)}] = _bk;",
+        "            _chunks: list[str] = [];",
+        "            _cur: list[list[any]] = [];",
+        "            for (_i, _t) in enumerate(_tasks) {",
+        "                _cur.append([_i, _t]);",
+        "                if len(_cur) >= _bk { _chunks.append(_batch_payload(_cur)); _cur = []; }",
+        "            }",
+        "            if _cur { _chunks.append(_batch_payload(_cur)); }",
+        f"            _bfuts = [{fork_batch}(_c, _ci) for (_ci, _c) in enumerate(_chunks)];",
+        "            _bsibs = [wait _f for _f in _bfuts];",
+        f"            _results = _batch_unpack_strict({_q(sid)}, len(_tasks), _bsibs);",
+        "        }",
+        join_line,
+        "        # ----- end batched fan-out -----"
+    ];
+}
+
+# The chunk walker and its launcher, emitted after the node's per-item sibling.
+# One walker per chunk calls the batched slot once; a call that raises (no
+# answer, or one that does not convert) marks the chunk failed instead of
+# aborting its siblings. The launcher is a FUNCTION for the same reason as the
+# per-item fork: `flow` inline in a comprehension late-binds its variables.
+def emit_batch_sib(walker_name: str, b: dict[str, any], fork_batch: str) -> list[str] {
+    item_obj = str(b["item_obj"]);
+    result_obj = str(b["result_obj"]);
+    bw = str(b["batch_worker"]);
+    return [
+        f"# ----- batched chunk walker for {bw} (SIGIL_BATCH) -----",
+        "",
+        f"walker {walker_name} {{",
+        "    has payload: str = \"[]\";",
+        "    has cidx: int = 0;",
+        f"    has items: list[{item_obj}] = [];",
+        f"    has results: list[{result_obj}] = [];",
+        "    has ok: bool = True;",
+        "    has error: str = \"\";",
+        "    can run with Root entry {",
+        "        try {",
+        f"            self.items = [{item_obj}(id=int(_p[0]), item=str(_p[1])) for _p in _batch_payload_rows(self.payload)];",
+        f"            self.results = list({bw}(self.items));",
+        "        } except Exception as _e {",
+        "            self.error = str(_e)[:300];",
+        "            self.ok = False;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        f"def {fork_batch}(payload: str, c: int) -> any {{",
+        f"    return flow (root spawn {walker_name}(payload=payload, cidx=c));",
+        "}",
+        f"# ----- end batched chunk walker {bw} -----"
+    ];
 }
