@@ -19,37 +19,37 @@
   "arg_log": [
    {
     "slot": "extract_emails_worker",
-    "thread": 126188882224832,
-    "args": {
-     "task": "'[c03] Ticket 2209: refund request from priya.raman@fastmail.com; cc billing@sho"
-    }
-   },
-   {
-    "slot": "extract_emails_worker",
-    "thread": 126188890617536,
-    "args": {
-     "task": "'[c02] Marcus Ito (marcus.ito88@mailbox.org) asked to change the delivery addres"
-    }
-   },
-   {
-    "slot": "extract_emails_worker",
-    "thread": 126188873832128,
-    "args": {
-     "task": "'[c04] New account: Olu Adebayo, Lagos. Primary email Olu.Adebayo@Gmail.com, pho"
-    }
-   },
-   {
-    "slot": "extract_emails_worker",
-    "thread": 126188974503616,
+    "thread": 138754954098368,
     "args": {
      "task": "'[c01] Order #4471 for Dana Whitfield shipped Tuesday. Customer contact: dana.wh"
     }
    },
    {
     "slot": "extract_emails_worker",
-    "thread": 126188865439424,
+    "thread": 138754937312960,
+    "args": {
+     "task": "'[c03] Ticket 2209: refund request from priya.raman@fastmail.com; cc billing@sho"
+    }
+   },
+   {
+    "slot": "extract_emails_worker",
+    "thread": 138754920527552,
     "args": {
      "task": "'[c05] From: lena.k@posteo.de. Subject: damaged item. Hi, my order arrived broke"
+    }
+   },
+   {
+    "slot": "extract_emails_worker",
+    "thread": 138754928920256,
+    "args": {
+     "task": "'[c04] New account: Olu Adebayo, Lagos. Primary email Olu.Adebayo@Gmail.com, pho"
+    }
+   },
+   {
+    "slot": "extract_emails_worker",
+    "thread": 138754945705664,
+    "args": {
+     "task": "'[c02] Marcus Ito (marcus.ito88@mailbox.org) asked to change the delivery addres"
     }
    }
   ]
@@ -59,7 +59,7 @@
   "prompt": 786,
   "completion": 39
  },
- "latency_s": 2.38,
+ "latency_s": 2.31,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

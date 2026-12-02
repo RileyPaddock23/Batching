@@ -33,8 +33,11 @@ import sys;
 import json;
 import time;
 import tempfile;
+import math;
 import subprocess;
 import from programs { repo_root, fixtures_dir }
+import from src.sigil_agir_yaml { load_agir }
+import from src.compiler.mechanical.concurrency { batch_candidates }
 
 glob POSITIVE_FIXTURES: list[str] = ["review_sentiment", "field_extract"];
 glob SECRETS: list[str] = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
@@ -52,10 +55,27 @@ def cache_root() -> str {
     return os.path.join(os.path.expanduser("~"), ".cache", "sigil-batching");
 }
 
-# Model calls the plan will make: one worker call per item per run, unbatched.
-# (The batched lowering will report ceil(N/K) per run here once it exists.)
-def expected_calls(n_programs: int, sizes: list[int], runs: int, calibrate: bool) -> int {
-    return n_programs * sum(sizes) * runs + (1 if calibrate else 0);
+# Model calls ONE run of a program makes at list size n: one worker call per item,
+# or, with SIGIL_BATCH on and the program's PARALLEL eligible, ceil(n / K) batched
+# calls (K = SIGIL_BATCH_K, "all", or the IR's k; K <= 1 runs per-item). Retries
+# and per-item fallbacks are on top of this.
+def calls_per_run(ir_path: str, n: int) -> int {
+    if not str(os.environ.get("SIGIL_BATCH") or "").strip().lower() in ["1", "true", "yes", "on"] { return n; }
+    with open(ir_path, encoding="utf-8") as fh { ir = load_agir(fh.read()); }
+    elig = [c for c in batch_candidates(ir) if dict(c["decision"]).get("eligible")];
+    if (not elig) or (n == 0) { return n; }
+    raw = str(os.environ.get("SIGIL_BATCH_K") or "").strip().lower();
+    k = int(dict(elig[0]["decision"]).get("k") or 1);
+    if raw == "all" { k = n; } elif raw.isdigit() and (int(raw) > 0) { k = int(raw); }
+    return n if k <= 1 else int(math.ceil(n / k));
+}
+
+def expected_calls(irs: list[str], sizes: list[int], runs: int, calibrate: bool) -> int {
+    tot = 0;
+    for ir in irs {
+        for n in sizes { tot += calls_per_run(ir, n) * runs; }
+    }
+    return tot + (1 if calibrate else 0);
 }
 
 def child_env(live: bool, workdir: str) -> dict[str, str] {
@@ -111,8 +131,9 @@ with entry:__main__ {
     out_dir = os.path.abspath(_opt(args, "--out", os.path.join(repo_root(), "bench", "batching", "results",
                                                          ("live/" + stamp) if live else "dryrun")));
 
-    exp = expected_calls(len(irs), sizes, runs, calibrate and live);
-    batch_note = " (SIGIL_BATCH=" + str(os.environ.get("SIGIL_BATCH")) + ")" if os.environ.get("SIGIL_BATCH") else "";
+    exp = expected_calls(irs, sizes, runs, calibrate and live);
+    batch_note = (" (SIGIL_BATCH=" + str(os.environ.get("SIGIL_BATCH")) + ", SIGIL_BATCH_K=" + str(os.environ.get("SIGIL_BATCH_K") or "IR default")
+                  + ")") if os.environ.get("SIGIL_BATCH") else "";
     print(("LIVE" if live else "DRY RUN") + ": " + str(len(irs)) + " program(s) x sizes " + str(sizes) + " x "
           + str(runs) + " run(s)" + batch_note + " -> expected model calls: " + str(exp)
           + (" (on " + model + "; a failed call is retried by byLLM, so failures add attempts)" if live

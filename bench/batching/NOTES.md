@@ -10,8 +10,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | merged (PR #3) |
 | 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | merged (PR #4) |
 | 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | merged (PR #5) |
-| 2 | Batched slot + K-scaled budget | this PR |
-| 3 | Chunked lowering + unpacking | not started |
+| 2 | Batched slot + K-scaled budget | merged (PR #6) |
+| 3 | Chunked lowering + unpacking | this PR |
 | 4 | Validation + per-item fallback + fallback log | not started |
 | 5 | K parameter end to end, sweep, plots, report skeleton | not started |
 
@@ -29,7 +29,8 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
-| Batching regressions (0c + 1 + 2, on the CI line) | `jac test src/batching_tests.jac` | 20 passed |
+| Batching regressions (0c + 1–3, on the CI line) | `jac test src/batching_tests.jac` | 23 passed |
+| Batched fan-out scenario (new, 3, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fanout.jac` | ok |
 | Batched-slot scenario (new, 2, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_slot.jac` | ok |
 | Batch-field gate scenario (new, 1, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac` | ok |
 | Fan-out scenario (new, 0c, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac` | ok |
@@ -144,6 +145,37 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - the object repr costs about 10 tokens per item over the raw text, and a JSON string would save only a couple.
   - **The savings come from not repeating the ~120-token instruction per item, against a fixed ~177-token schema per batched call. So they grow with K, and K = 4 saves little.** Expect this in the sweep.
 - **Accuracy note for the sweep.** The node `doc` is reused verbatim ("Classify the sentiment of this one customer review…"), so the batched prompt says "this one" while giving K items. That is deliberate (the task must not change) and is a factor to watch in the sweep.
+
+## Step 3 as built (chunked lowering + unpacking)
+
+- **The fan-out.** For an eligible node with `SIGIL_BATCH=1`, `emit_batch_fanout` replaces the per-item launch-and-join. In order, it:
+  1. computes `_bk = _batch_k(k, len(_tasks))` (`SIGIL_BATCH_K` = a count or `all`, else the IR's `k`);
+  2. if `_bk <= 1`, runs the **original per-item launch**;
+  3. otherwise sets `_BATCH_K[node] = _bk` once (for the budget) and builds chunks of `[id, item]` pairs with explicit loops;
+  4. launches one chunk walker per chunk through the function `_fork_batch_<node>(payload, c)` and `wait`s on all of them;
+  5. calls `_batch_unpack_strict(node, n, sibs)`, which raises on a failed chunk or on result ids that are not exactly the chunk's item ids;
+  6. writes the carry with the **same join** as the per-item path.
+  - The join is the extracted `compiler._parallel_join(agg, str_list, raw_list, …)`. The per-item path calls it with the old expressions (goldens byte-identical); the batched path calls it over `_results`.
+- **The chunk walker** (`emit_batch_sib`) is `<W><Node>BatchSib` with `has payload: str`. It rebuilds its typed items with `_batch_payload_rows`, calls the batched slot once, and records `ok`/`error` instead of raising. The per-item sibling and its launcher stay.
+- **Why chunks cross `flow` as JSON strings.** jac 0.40's ownership check (E1308, `ownership_check_pass.impl/sendability.impl.jac`) lets only deep-immutable scalars (`int`/`float`/`bool`/`str`/`bytes`) or `imm`/moved values into a `flow`. A `list` of objects fails `jac check`. A JSON string of `[id, item]` pairs passes, and the walker rebuilds the items.
+- **jac 0.40 also rejects a bare `list` annotation** (E1036), so every local is typed (`list[str]`, `list[list[any]]`).
+- **Verified (`scenarios/batch_fanout.jac`):**
+  - 33 batched runs equal the unbatched program's output in order: list join N ∈ {0, 3, 10, 64}, text join N ∈ {0, 5, 10}, K ∈ {1, 2, 3, 4, 10, 64, all};
+  - batched calls equal ceil(N/K), and K = 1 makes N per-item calls;
+  - 64 items at K = 2 is 32 chunks, more than the pool;
+  - strict unpacking fails loudly on a dropped, duplicate or unknown id and on an unparseable chunk (which reports "1 attempt(s) (0 retries)").
+- **Dry-run trade-off at K = 4** (estimates: gpt-4o-mini tokenizer over the messages **plus** the `response_format` schema). The runner now counts the schema; without it the batched prompt estimate was flattering.
+
+  | fixture | N | calls 1→4 | prompt tok | completion tok |
+  |---|---|---|---|---|
+  | review_sentiment | 5 | 5→2 | 662→935 | 5→64 |
+  | review_sentiment | 20 | 20→5 | 2580→2505 | 20→250 |
+  | review_sentiment | 50 | 50→13 | 6393→6375 | 50→626 |
+  | field_extract | 5 | 5→2 | 786→996 | 39→98 |
+  | field_extract | 20 | 20→5 | 3107→2793 | 154→384 |
+  | field_extract | 50 | 50→13 | 7622→7016 | 390→966 |
+
+  **At K = 4, batching cuts calls about 4× but barely moves prompt tokens.** The ~177-token result schema per call roughly cancels the ~120-token instructions it saves per extra item, and a small N pays for a partial chunk. **Completion tokens rise**, because each answer gets an `{"id", "result"}` wrapper. The mock's one-word per-item replies overstate that rise; a real model writes a short sentence per item. Expect token savings only at larger K. That is a Step 5 question.
 
 ## Bench layout
 

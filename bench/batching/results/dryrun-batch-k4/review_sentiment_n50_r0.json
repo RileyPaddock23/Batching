@@ -1,0 +1,284 @@
+{
+ "fixture": "review_sentiment",
+ "size": 50,
+ "run": 0,
+ "mode": "dry",
+ "model": "KeyedMock (dry)",
+ "batch": "1",
+ "k": "4",
+ "lowered_sha12": "173808f862bb",
+ "cpu_count": 12,
+ "calls": {
+  "total": 13,
+  "by_slot": {
+   "label_reviews_batch_worker": 13
+  },
+  "distinct_args_by_slot": {
+   "label_reviews_batch_worker": 13
+  },
+  "arg_log": [
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127038061016768,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=0, item='[r01] Arrived two days early and the blender "
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037809354432,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=20, item=\"[r21] Stopped charging after the update and "
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127038044231360,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=8, item='[r09] Does what it says. Nothing more, nothin"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037767390912,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=40, item='[r41] Wrong size sent, and return shipping c"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127038052624064,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=4, item=\"[r05] Comfortable enough to wear all day at t"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037775783616,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=36, item='[r37] The travel mug keeps coffee hot for ho"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127038035838656,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=12, item='[r13] Half the screws were missing and the i"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037800961728,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=24, item='[r25] Fast shipping, nice packaging, and the"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037213767360,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=44, item='[r45] Sturdy, quiet and easy to clean. Exact"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037784176320,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=32, item=\"[r33] The manual is available as a PDF on th"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037205374656,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=48, item='[r49] Same model number as the one sold in s"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037792569024,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=28, item='[r29] I use it twice a week for meal prep.')"
+    }
+   },
+   {
+    "slot": "label_reviews_batch_worker",
+    "thread": 127037817747136,
+    "args": {
+     "items": "[LabelReviewsBatchItem(id=16, item='[r17] Worth every penny. The knife is still "
+    }
+   }
+  ]
+ },
+ "tokens": {
+  "estimated": true,
+  "prompt": 6375,
+  "completion": 626
+ },
+ "latency_s": 2.366,
+ "accuracy": 1.0,
+ "worker_errors": 0,
+ "correct": [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true
+ ],
+ "outputs": [
+  "positive",
+  "negative",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative"
+ ],
+ "gold": [
+  "positive",
+  "negative",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "neutral",
+  "positive",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative",
+  "positive",
+  "neutral",
+  "negative"
+ ],
+ "nodes": [
+  "label_reviews",
+  "save_labels",
+  "done"
+ ],
+ "report": "ReviewSentiment | outputs_file=outputs.json | labels=['positive', 'negative', 'neutral', 'negative', 'positive', 'neutral', 'negative', 'positive', 'neutral', 'negative', 'positive', 'neutral', 'negative', 'positive', 'neutral', 'negative', 'positive', 'neutral', 'negative', 'positive', 'negative', 'positive', 'neutral', 'negative', 'positive', 'neutr",
+ "error": ""
+}
