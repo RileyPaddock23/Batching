@@ -138,7 +138,11 @@ SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `ba
   `<node>_batch_worker(items: list[<X>BatchItem]) -> list[<X>BatchResult]`.
   Each item and result carries an integer `id`. The slot's `sem` is the node's
   `doc` plus the batching rules: one result per id, ids unchanged, nothing merged,
-  reordered or invented.
+  reordered or invented, and each result the answer the item's sub-task asks for,
+  never a description of the work. (The per-item worker's "short result of what
+  you did and where any output landed" is not carried over: a batched worker has
+  no tools, and in the live sweep that sentence led batched calls to report the
+  work instead of answering.)
 - **How the batched program runs.** The fan-out splits the list into chunks of K
   and calls the batched slot once per chunk, with the chunks running
   concurrently. It then puts the results back into item order by id and writes
@@ -162,6 +166,17 @@ SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `ba
   - **Whole-chunk reasons**, where every item of the chunk is re-run: `call_error`,
     `truncated` (the output budget ran out, before or during the answer) and
     `parse_error`.
+  - **Identical answers.** A chunk whose valid answers are all the same (ignoring
+    case, spacing and edge punctuation), with at least 3 of them, is suspect: a
+    single canned reply given to every item passes the checks above. Its first
+    item is re-run through the per-item worker. If that answer agrees, the chunk
+    stands (`uniform_checked`: one extra call). If not, every item of the chunk
+    is re-run (`uniform`). The minimum is set at run time:
+
+    ```bash
+    SIGIL_BATCH_UNIFORM_MIN=5     # run time: only check chunks of 5 or more identical answers
+    SIGIL_BATCH_UNIFORM_MIN=0     # run time: no identical-answer check
+    ```
 - **The fallback log.** Every fallback event and one summary per batched node go
   to a JSON-lines log, and a batched module keeps the run's totals in its
   `_BATCH_STATS` global:

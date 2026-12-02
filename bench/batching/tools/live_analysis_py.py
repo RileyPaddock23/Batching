@@ -228,7 +228,9 @@ def section_fallback(runs):
             by[key][str(e.get("reason"))] += len(e.get("ids") or [])
     reasons = sorted({r for c in by.values() for r in c})
     out = ["## 4. Fallbacks (all sizes and runs)", "",
-           "Reason columns count the item ids each fallback event names (`unknown_id` is logged only: it re-runs nothing). "
+           "Reason columns count the item ids each fallback event names (`unknown_id` is logged only: it re-runs nothing; "
+           "`uniform_checked` is the one item re-run to check a chunk of identical answers that then stood, "
+           "`uniform` every item of such a chunk when the check disagreed). "
            "`items re-run`, `batched calls` and `fallback calls` are the runtime's own counters (`_BATCH_STATS`). "
            "`calls given back` is fallback calls ÷ batched calls: the share of the batched path's calls spent on fallbacks.", ""]
     if not reasons:

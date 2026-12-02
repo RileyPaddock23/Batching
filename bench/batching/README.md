@@ -15,6 +15,7 @@ All commands run from the repo root with the jac version pinned in `jac.toml`. E
 
 - **Inputs:** positive fixtures take their list through `run(task, model, "", params={"<input>": [...]})` and write their per-item outputs to `outputs.json` in the working directory.
 - **Sizes:** list sizes 5/20/50 are the first N items of each data file.
+- **`data-runs/review_sentiment.json`** (Step 6): the same 50 reviews and labels sorted by label, so most batched chunks are genuinely all one label. It measures what the identical-answer check costs when identical answers are correct. Use it with `sweep.jac -- --programs fixtures/review_sentiment.agir --data-dir fixtures/data-runs`.
 - **Tags:** items carry unique `[r07]`/`[c07]` tags, which KeyedMock uses to answer each call.
 - **Gate:** every fixture passes `./sigil gate <file>`.
 
@@ -70,6 +71,7 @@ python3 -I bench/batching/tools/live_analysis_py.py bench/batching/results/sweep
 
 - `extract_concurrency.txt`: the report above.
 - `sweep-live/`: the **live** sweep on claude-cc/haiku (Claude Max), 2026-12-01: 150 runs, 1,620 calls. `sweep.csv`, `summary.md`/`.json`, `analysis.md`, `calibration.json` and the two plots. `REPORT.md` is the write-up; `SPENDING.md` has the cost.
+- `sweep-dry-runs/` (Step 6): the dry sweep of `review_sentiment` over `fixtures/data-runs/`, showing the extra calls of the identical-answer check (`REPORT.md` §10.4).
 - `sweep-dry/`: the full dry sweep (2 fixtures × 5/20/50 × K 1,2,4,8,all × 5 runs): `sweep.csv`, `summary.md`/`.json`, the two plots. Per-cell JSON (`runs/`) is not committed.
 - `dryrun-batch-k4/`: dry runs batched at K = 4.
 - `dryrun/`: dry runs of both positive fixtures at 5/20/50 items. Dry accuracy is 1.0 by construction, and every worker receives its own item (distinct inputs = N). Before the Step 0c fix, the 20/50 runs showed only 17 distinct inputs (`NOTES.md` Finding 1).
