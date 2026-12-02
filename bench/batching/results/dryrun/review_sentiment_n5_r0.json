@@ -4,7 +4,12 @@
  "run": 0,
  "mode": "dry",
  "model": "KeyedMock (dry)",
- "batch": "",
+ "batch": {
+  "stats": {},
+  "fallback_events": [],
+  "items_rerun": 0,
+  "fallback_rate": 0.0
+ },
  "k": "",
  "lowered_sha12": "b5fc930d96a6",
  "cpu_count": 12,
@@ -19,37 +24,37 @@
   "arg_log": [
    {
     "slot": "label_reviews_worker",
-    "thread": 127296839087808,
+    "thread": 133237422683840,
     "args": {
      "task": "'[r01] Arrived two days early and the blender crushes ice like nothing. Best kit"
     }
    },
    {
     "slot": "label_reviews_worker",
-    "thread": 127296813909696,
+    "thread": 133237334603456,
     "args": {
-     "task": "'[r04] Oh great, another charger that stops working after a week. Exactly what I"
+     "task": "\"[r03] It's a phone case. It fits the phone and comes in the color shown.\""
     }
    },
    {
     "slot": "label_reviews_worker",
-    "thread": 127296830695104,
-    "args": {
-     "task": "'[r02] The zipper broke the first time I used the bag. Returned it.'"
-    }
-   },
-   {
-    "slot": "label_reviews_worker",
-    "thread": 127296805516992,
+    "thread": 133237317818048,
     "args": {
      "task": "\"[r05] Comfortable enough to wear all day at the warehouse, and my feet don't ac"
     }
    },
    {
     "slot": "label_reviews_worker",
-    "thread": 127296822302400,
+    "thread": 133237414291136,
     "args": {
-     "task": "\"[r03] It's a phone case. It fits the phone and comes in the color shown.\""
+     "task": "'[r02] The zipper broke the first time I used the bag. Returned it.'"
+    }
+   },
+   {
+    "slot": "label_reviews_worker",
+    "thread": 133237326210752,
+    "args": {
+     "task": "'[r04] Oh great, another charger that stops working after a week. Exactly what I"
     }
    }
   ]
@@ -59,7 +64,7 @@
   "prompt": 662,
   "completion": 5
  },
- "latency_s": 2.395,
+ "latency_s": 2.382,
  "accuracy": 1.0,
  "worker_errors": 0,
  "correct": [

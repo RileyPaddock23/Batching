@@ -83,6 +83,7 @@ def child_env(live: bool, workdir: str) -> dict[str, str] {
     env["AGIR_TUI"] = "0";
     env["AGIR_STEP_BUDGET"] = "100000";
     env["AGIR_PROGRESS"] = os.path.join(workdir, "progress.jsonl");
+    env["SIGIL_BATCH_LOG"] = os.path.join(workdir, "batch_log.jsonl");
     env["SIGIL_NO_DAEMON"] = "1";
     env["SIGIL_NO_SERVE"] = "1";
     if not live {
@@ -175,6 +176,9 @@ with entry:__main__ {
                       + " prompt_tok=" + str((res.get("tokens") or {}).get("prompt"))
                       + " latency_s=" + str(res.get("latency_s")) + " accuracy=" + str(res.get("accuracy"))
                       + ((" worker_errors=" + str(res.get("worker_errors"))) if res.get("worker_errors") else "")
+                      + ((" items_rerun=" + str((res.get("batch") or {}).get("items_rerun")) + " fallback_rate="
+                          + str(round(float((res.get("batch") or {}).get("fallback_rate") or 0.0), 3)))
+                         if (res.get("batch") or {}).get("stats") else "")
                       + ((" ERROR " + str(res.get("error"))[:200]) if res.get("error") else ""));
             }
         }
@@ -194,6 +198,10 @@ with entry:__main__ {
                                                            - per_call * int((x.get("calls") or {}).get("total") or 0)) if per_call else None,
                                 "latency_s": x.get("latency_s"), "accuracy": x.get("accuracy"),
                                 "worker_errors": x.get("worker_errors"),
+                                "items_rerun": (x.get("batch") or {}).get("items_rerun"),
+                                "fallback_rate": (x.get("batch") or {}).get("fallback_rate"),
+                                "fallback_calls": ((x.get("batch") or {}).get("stats") or {}).get("fallback_calls"),
+                                "batched_calls": ((x.get("batch") or {}).get("stats") or {}).get("batched_calls"),
                                 "error": x.get("error")} for x in results]};
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as fh {
         fh.write(json.dumps(summary, indent=1) + "\n");

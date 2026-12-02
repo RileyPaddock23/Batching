@@ -140,6 +140,22 @@ def read_obs(path: str) -> dict[str, any] {
     return tot;
 }
 
+# What a batched run reports: the per-run totals the batched module keeps, the
+# fallback events it logged, and the fallback rate (items re-run per batched item).
+def _batch_metrics(mod: any) -> dict[str, any] {
+    stats = dict(getattr(mod, "_BATCH_STATS", {}) or {});
+    events: list[dict[str, any]] = [];
+    lp = str(os.environ.get("SIGIL_BATCH_LOG") or "");
+    if lp and os.path.exists(lp) {
+        events = [dict(json.loads(l)) for l in open(lp, encoding="utf-8") if l.strip()];
+    }
+    fb = [e for e in events if e.get("event") == "fallback"];
+    items = int(stats.get("batched_items", 0) or 0);
+    rerun = int(stats.get("items_rerun", 0) or 0);
+    return {"stats": stats, "fallback_events": fb, "items_rerun": rerun,
+            "fallback_rate": (rerun / items) if items else 0.0};
+}
+
 def live_model(name: str) -> Model {
     if is_claude_cc(name) {
         install_claude_cc();
@@ -257,6 +273,9 @@ def run_program(spec: dict[str, any]) -> dict[str, any] {
         # failing the run, so a run can finish "cleanly" with every item failed.
         "worker_errors": len([o for o in outputs if o.startswith("spawn worker error")]),
         "correct": marks, "outputs": outputs, "gold": gold, "nodes": nodes,
+        # batched runs: the module's own totals (_BATCH_STATS) and the fallback
+        # log it wrote (SIGIL_BATCH_LOG, set per run by run_eval); empty unbatched
+        "batch": _batch_metrics(mod),
         "report": rep[:500], "error": err
     };
 }
