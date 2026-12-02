@@ -138,8 +138,23 @@ SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `ba
   `<node>_batch_worker(items: list[<X>BatchItem]) -> list[<X>BatchResult]`.
   Each item and result carries an integer `id`. The slot's `sem` is the node's
   `doc` plus the batching rules: one result per id, ids unchanged, nothing merged,
-  reordered or invented. The fan-out that calls it is still being built; for now
-  the program still runs the per-item worker.
+  reordered or invented.
+- **How the batched program runs.** The fan-out splits the list into chunks of K
+  and calls the batched slot once per chunk, with the chunks running
+  concurrently. It then puts the results back into item order by id and writes
+  the node's carry exactly as the per-item fan-out would. K is chosen at run
+  time:
+
+  ```bash
+  SIGIL_BATCH_K=8     # run time: 8 items per batched call
+  SIGIL_BATCH_K=all   # run time: one call for the whole list
+  SIGIL_BATCH_K=1     # run time: the per-item path (still in the artifact)
+  ```
+
+  Unset, the IR's `batch.k` applies (default 4). If a chunk's answer cannot be
+  mapped back (a missing, duplicate or unknown id, or a reply that does not
+  parse), the run stops with the reason. Validation with a per-item fallback is
+  still being built.
 - **The batched slot's output budget** is the per-item budget scaled by K:
   `min(K × (per_item + 24) + 64, cap)`. It follows `SIGIL_SLOT_BUDGET` (`0` leaves
   both uncapped). The cap defaults to 16384 and can be changed at run time:
