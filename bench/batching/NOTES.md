@@ -12,8 +12,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | merged (PR #5) |
 | 2 | Batched slot + K-scaled budget | merged (PR #6) |
 | 3 | Chunked lowering + unpacking | merged (PR #7) |
-| 4 | Validation + per-item fallback + fallback log | this PR |
-| 5 | K parameter end to end, sweep, plots, report skeleton | not started |
+| 4 | Validation + per-item fallback + fallback log | merged (PR #8) |
+| 5 | K parameter end to end, sweep, plots, report skeleton | this PR (dry sweep only; live sweep awaits approval) |
 
 Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
 
@@ -226,6 +226,37 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - One more case: the re-run itself fails for one item, which keeps "spawn worker error" and gives `fallback_failed = 1`.
 - **Eval runner.** `run_eval` gives each run its own `SIGIL_BATCH_LOG`. `run_one` reports `batch: {stats, fallback_events, items_rerun, fallback_rate}`, where `fallback_rate = items_rerun / batched_items`. The K = 4 dry runs show a fallback rate of 0 (KeyedMock answers validly).
 - `batch_fanout.jac`'s strict-failure section was removed: those cases now fall back, and `batch_fallback.jac` covers them.
+
+## Step 5 as built (K end to end, sweep, report)
+
+- **K end to end:**
+  - the IR default: `batch.k`, 4 from the analysis, or an author's `batch: {k: N}`;
+  - the run-time override: `SIGIL_BATCH_K` = N or `all`, and 1 = the per-item path of the same artifact;
+  - the runner: `run_eval --k N|all` sets `SIGIL_BATCH=1`/`SIGIL_BATCH_K`, and `calls_per_run`/`child_env`/`run_child` take an explicit `k`.
+- **`tools/sweep.jac`:**
+  - **Programs:** any files or directories of `.agir`. It keeps those with a batchable `PARALLEL` and a `<stem>.json` data file, and lists the rest as skipped with the reason.
+  - **Cells:** one process per (program, size, K, run), compiled batched. K = 1 is the per-item baseline and runs first in each (program, size, run). One `sweep.csv` row per run, appended immediately, so the sweep is resumable.
+  - **Live safety:** live sweeps refuse unless `--max-calls` covers the printed estimate; `--calibrate` measures the claude-cc preamble.
+  - **Accuracy:** from gold where the data has it; otherwise against the K = 1 output of the same run, under the matching rule `norm` (lowercase, trim whitespace and quotes, collapse inner whitespace, drop trailing punctuation).
+- **`tools/summarize.jac`:** per-(program, size, K) means. **Where accuracy starts to fall:** the first K whose *mean* pass rate over runs is below the *lowest* K = 1 run, so baseline run-to-run variation is not reported as a batching effect. It writes `summary.md`/`summary.json`.
+- **`tools/plots_py.py`:** `tokens_vs_accuracy.png` and `latency_vs_accuracy.png`.
+  - **Runtime:** it runs under the system `python3`, which has matplotlib 3.10.7. jac's bundled runtime has no matplotlib, and adding it to `jac.toml` would make it a Sigil dependency.
+  - **Encoding:** K is ordinal, so it is drawn with one blue ramp (the reference palette's steps 250 → 700, the documented ordinal floor on a light surface), with direct "K=…" labels (merged when dots coincide) and one legend.
+  - **Not validated:** the dataviz validator (`validate_palette.js`) could not be run, because there is no Node/bun on the machine. The ramp is the reference instance's documented ordinal ramp.
+- **Dry sweep** (`results/sweep-dry/`): 150 cells, 0 errors, **1470 model calls, exactly the predicted count**. Accuracy and fallback are trivially 1.0 / 0 (mock). Token estimates (messages + schema) at 50 items, prompt tokens relative to K = 1:
+
+  | K | review_sentiment | field_extract |
+  |---|---|---|
+  | 2 | +70% | +54% |
+  | 4 | ≈0% | −8% |
+  | 8 | −36% | −39% |
+  | all | −72% | −70% |
+
+  **K = 2 costs more prompt tokens than per-item**, even though it halves the calls. Each batched call carries the longer batch `sem` plus the ~177-token result schema, which two items cannot amortize. Break-even is around K = 4. Completion tokens rise at every K > 1 (the `{id, result}` wrapper). These are estimates; the live sweep measures real ones.
+- **`REPORT.md`:** a skeleton with the sections the PDF asks for (method, setup, metrics, sweep results, fallback rate, where accuracy falls, threats, reproduction). Live-sweep numbers are placeholders.
+- **Live sweep (not run):** `jac run --no-serve bench/batching/tools/sweep.jac -- --live --calibrate --max-calls 1471`.
+  - It makes 1470 calls plus 1 calibration call on claude-cc/haiku, plus retries and fallbacks.
+  - Per program: K = 1: 375, K = 2: 190, K = 4: 100, K = 8: 55, all: 15.
 
 ## Bench layout
 

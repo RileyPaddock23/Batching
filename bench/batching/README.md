@@ -36,12 +36,27 @@ jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5,20,50
 # eval runner: LIVE (real calls on claude-cc/haiku). Refuses unless --max-calls covers
 # the expected count it prints first. Log every live run in SPENDING.md.
 jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5 --live --calibrate --max-calls 11
+
+# one batched configuration: --k N|all (1 = the same artifact's per-item path)
+jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5,20,50 --k 4
+
+# the batch-size sweep: programs x sizes x K x runs, one CSV row per run, resumable
+jac run --no-serve bench/batching/tools/sweep.jac                        # dry: 2 fixtures x 5/20/50 x K 1,2,4,8,all x 5 runs
+jac run --no-serve bench/batching/tools/sweep.jac -- --programs <dir> --data-dir <dir>   # any directory of programs
+jac run --no-serve bench/batching/tools/summarize.jac -- bench/batching/results/sweep-dry/sweep.csv
+python3 bench/batching/tools/plots_py.py bench/batching/results/sweep-dry/sweep.csv   # system python3 (matplotlib)
 ```
 
 - **`programs.jac`:** the shared program list (cookbook via `cookbook_files()`, `examples/*/*.agir`, fixtures).
 - **`KeyedMock`** (`src/compiler/mechanical/scenarios/keyed_mock.jac`, shared with the src scenarios): a MockLLM whose reply is a function of the slot name and its real arguments. Under a `flow` fan-out, MockLLM's FIFO queue hands answers to whichever sibling asks first. It also logs every call's arguments (`calls.arg_log`).
 - **`run_one.jac`:** one program at one size in one process (fresh working directory under `~/.cache/sigil-batching/runs`; lowered module under `~/.cache/sigil-batching/mods`, keyed by its hash).
 - **`run_eval.jac`:** plans the runs, prints the expected call count and enforces `--max-calls` for live runs. It writes `<fixture>_n<N>_r<run>.json` per run plus `summary.json`.
+- **`sweep.jac`:** the batch-size sweep.
+  - **Programs:** it takes any files or directories of `.agir` programs and keeps those with a batchable `PARALLEL` and a `<stem>.json` data file. Data needs `input`, `items` and `task`; `gold` and `verify` are optional, and without gold a program is scored against its K = 1 output (`norm`, normalized equality).
+  - **Running:** every cell is one process, compiled batched and run at its K. K = 1, the per-item path of the same artifact, is the baseline and runs first. It appends one row per run to `sweep.csv` and resumes from it.
+  - **Live:** live sweeps refuse unless `--max-calls` covers the printed estimate.
+- **`summarize.jac`:** per-(program, size, K) means, and **where accuracy starts to fall**: the first K whose mean pass rate is below the lowest K = 1 run. It writes `summary.md` and `summary.json`.
+- **`plots_py.py`:** `tokens_vs_accuracy.png` and `latency_vs_accuracy.png`, one panel per (program, size) and one dot per K. It runs under the system `python3` (matplotlib), not jac.
 
 **Metrics per run:**
 - calls: total, by slot, and distinct inputs per slot;
@@ -52,4 +67,6 @@ jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5 --live --calib
 ## Results (`results/`)
 
 - `extract_concurrency.txt`: the report above.
+- `sweep-dry/`: the full dry sweep (2 fixtures × 5/20/50 × K 1,2,4,8,all × 5 runs): `sweep.csv`, `summary.md`/`.json`, the two plots. Per-cell JSON (`runs/`) is not committed.
+- `dryrun-batch-k4/`: dry runs batched at K = 4.
 - `dryrun/`: dry runs of both positive fixtures at 5/20/50 items. Dry accuracy is 1.0 by construction, and every worker receives its own item (distinct inputs = N). Before the Step 0c fix, the 20/50 runs showed only 17 distinct inputs (`NOTES.md` Finding 1).

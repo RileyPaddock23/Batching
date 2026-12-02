@@ -187,7 +187,9 @@ def run_program(spec: dict[str, any]) -> dict[str, any] {
     data = _load_json(str(spec["data"]));
     size = int(spec["size"]);
     items = [str(s) for s in list(data["items"])][:size];
-    gold = [str(g) for g in list(data["gold"])][:size];
+    # gold is optional: a program from another set may come with inputs only, and
+    # is then scored against the K = 1 baseline by the sweep (accuracy None here)
+    gold = [str(g) for g in list(data.get("gold") or [])][:size];
     mode = str(spec.get("mode") or "dry");
 
     # Lower with whatever SIGIL_BATCH* flags the parent set, and import the module
@@ -268,7 +270,7 @@ def run_program(spec: dict[str, any]) -> dict[str, any] {
         "batch": str(os.environ.get("SIGIL_BATCH") or ""), "k": str(os.environ.get("SIGIL_BATCH_K") or ""),
         "lowered_sha12": digest, "cpu_count": os.cpu_count(),
         "calls": calls, "tokens": tokens, "latency_s": round(latency, 3),
-        "accuracy": (sum([1 for m in marks if m]) / len(marks)) if marks else 0.0,
+        "accuracy": (sum([1 for m in marks if m]) / len(marks)) if marks else (None if not gold else 0.0),
         # The sibling walker turns a worker exception into this text instead of
         # failing the run, so a run can finish "cleanly" with every item failed.
         "worker_errors": len([o for o in outputs if o.startswith("spawn worker error")]),
