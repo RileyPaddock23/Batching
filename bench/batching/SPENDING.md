@@ -2,8 +2,15 @@
 
 Every live model call made for this project, one row per approved run. Dry runs (KeyedMock) and tests (MockLLM) make no model calls and are not listed.
 
-Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row says otherwise. Extra usage is off on the account, so a run past the plan's limits fails instead of costing extra. Tokens are as recorded by `sigil_observe`; on claude-cc they include Claude Code's cached preamble (see NOTES Finding 4).
+Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row says otherwise. Extra usage is off on the account, so a run past the plan's limits fails instead of costing extra. Tokens are as recorded by `sigil_observe`; on claude-cc they include a fixed cached per-call overhead, measured at 677 tokens (see NOTES Finding 4). "API-equivalent" is what the same tokens would cost on the Claude API at list prices. It is a size proxy only: Max usage is not billed per token.
 
 | Date | Model | Command | Calls | Prompt tok | Completion tok | Cost |
 |---|---|---|---|---|---|---|
-| — | — | (no live calls yet) | 0 | 0 | 0 | $0 |
+| 2026-12-01 | claude-cc/haiku (Max 20x) | Live sweep, in two parts on one results directory: `sweep.jac -- --live --calibrate --sizes 5 --runs 1 --ks 1 --max-calls 11 --out bench/batching/results/sweep-live` (first 2 cells, to check the live path), then `sweep.jac -- --live --calibrate --max-calls 1471 --out bench/batching/results/sweep-live` (resumed the other 148 cells). Each part made 1 calibration call. | 1,622 (1,620 in runs + 2 calibration); 0 errors | 1,616,045 (1,413,955 cache read, 198,846 cache write, 3,244 uncached) | 351,570 | $0 billed (Max, extra usage off). API-equivalent ≈ $0.22 (see below) |
+
+## 2026-12-01 live sweep: cost notes
+
+- **API-equivalent:** ≈ $0.22: output 351,570 × $0.50/MTok = $0.176; cache write 198,846 × $0.125/MTok (5-minute TTL; $0.040 at the 1-hour rate) = $0.025; cache read 1,413,955 × $0.01/MTok = $0.014; uncached input 3,244 × $0.10/MTok ≈ $0.0003. Prices are Claude Haiku 5.5 list prices (input $0.10, output $0.50 per MTok; cache read 0.1×, cache write 1.25× input). This assumes the `haiku` alias resolved to Claude Haiku 5.5: the provider passes the alias to `claude -p --model haiku` and does not record the model id that served the call.
+- **Before the run I estimated 13–24M input tokens.** That assumed Claude Code's default ~9–16k-token preamble per call. The provider replaces it with a one-turn agent persona, and `--calibrate` measured 677 tokens per call, so the real volume was ~1.6M, about a tenth of the estimate.
+- **Max weekly usage:** not measured. The plan meter (`/usage` in Claude Code) was not read before and after the run.
+- **Wall clock:** 16 s for the first part; 27 min 18 s for the second (22:51:56–23:19:14 EST).

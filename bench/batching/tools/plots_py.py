@@ -129,8 +129,9 @@ def plot(agg, metric, xlabel, title, path, note):
                             break
                     else:
                         groups.append({"x": a[metric], "y": a["acc"], "names": [k]})
-                for j, g in enumerate(groups):
-                    # alternate above / below so neighbouring groups' labels do not collide
+                for j, g in enumerate(sorted(groups, key=lambda g: (g["x"], g["y"]))):
+                    # alternate above / below in left-to-right order, so labels of dots that
+                    # are neighbours on the x axis (not in K order) land on opposite sides
                     ax.annotate("K=" + ", ".join(g["names"]), (g["x"], g["y"]), textcoords="offset points",
                                 xytext=(5, 7) if j % 2 == 0 else (5, -14), fontsize=7.5, color=TEXT_SECONDARY)
                 ax.set_xlim(0, xmax * 1.15)

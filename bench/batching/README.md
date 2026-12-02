@@ -45,6 +45,7 @@ jac run --no-serve bench/batching/tools/sweep.jac                        # dry: 
 jac run --no-serve bench/batching/tools/sweep.jac -- --programs <dir> --data-dir <dir>   # any directory of programs
 jac run --no-serve bench/batching/tools/summarize.jac -- bench/batching/results/sweep-dry/sweep.csv
 python3 bench/batching/tools/plots_py.py bench/batching/results/sweep-dry/sweep.csv   # system python3 (matplotlib)
+python3 -I bench/batching/tools/live_analysis_py.py bench/batching/results/sweep-live  # needs the local runs/ JSONs
 ```
 
 - **`programs.jac`:** the shared program list (cookbook via `cookbook_files()`, `examples/*/*.agir`, fixtures).
@@ -57,6 +58,7 @@ python3 bench/batching/tools/plots_py.py bench/batching/results/sweep-dry/sweep.
   - **Live:** live sweeps refuse unless `--max-calls` covers the printed estimate.
 - **`summarize.jac`:** per-(program, size, K) means, and **where accuracy starts to fall**: the first K whose mean pass rate is below the lowest K = 1 run. It writes `summary.md` and `summary.json`.
 - **`plots_py.py`:** `tokens_vs_accuracy.png` and `latency_vs_accuracy.png`, one panel per (program, size) and one dot per K. It runs under the system `python3` (matplotlib), not jac.
+- **`live_analysis_py.py`:** `analysis.md` for a sweep: token totals (cache read/write split), cost per (program, size, K) relative to K = 1 with preamble-adjusted prompt tokens, every item classified by what the verifier saw (`bare`, `wordy`, `answer_not_first`, `no_answer`, `wrong_answer`), fallbacks by reason, and every wrong output. Its answer extraction mirrors `run_one.jac` `extract_answer` and it reports any item where the two disagree. It reads the per-run JSONs in `runs/`, which are kept locally and not committed.
 
 **Metrics per run:**
 - calls: total, by slot, and distinct inputs per slot;
@@ -67,6 +69,7 @@ python3 bench/batching/tools/plots_py.py bench/batching/results/sweep-dry/sweep.
 ## Results (`results/`)
 
 - `extract_concurrency.txt`: the report above.
+- `sweep-live/`: the **live** sweep on claude-cc/haiku (Claude Max), 2026-12-01: 150 runs, 1,620 calls. `sweep.csv`, `summary.md`/`.json`, `analysis.md`, `calibration.json` and the two plots. `REPORT.md` is the write-up; `SPENDING.md` has the cost.
 - `sweep-dry/`: the full dry sweep (2 fixtures × 5/20/50 × K 1,2,4,8,all × 5 runs): `sweep.csv`, `summary.md`/`.json`, the two plots. Per-cell JSON (`runs/`) is not committed.
 - `dryrun-batch-k4/`: dry runs batched at K = 4.
 - `dryrun/`: dry runs of both positive fixtures at 5/20/50 items. Dry accuracy is 1.0 by construction, and every worker receives its own item (distinct inputs = N). Before the Step 0c fix, the 20/50 runs showed only 17 distinct inputs (`NOTES.md` Finding 1).
