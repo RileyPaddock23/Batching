@@ -17,6 +17,7 @@ Options:
   --runs N          repetitions per (program, size); default 1
   --live            real model calls; without it every run is a KeyedMock dry run
   --model NAME      live model (default claude-cc/haiku)
+  --k N|all         run batched at this K (sets SIGIL_BATCH=1, SIGIL_BATCH_K); 1 = per-item path
   --calibrate       one extra live call measuring the fixed per-call overhead
   --max-calls N     hard cap for a live invocation (required with --live)
   --out DIR         metrics directory (default results/dryrun or results/live/<time>)
@@ -59,27 +60,36 @@ def cache_root() -> str {
 # or, with SIGIL_BATCH on and the program's PARALLEL eligible, ceil(n / K) batched
 # calls (K = SIGIL_BATCH_K, "all", or the IR's k; K <= 1 runs per-item). Retries
 # and per-item fallbacks are on top of this.
-def calls_per_run(ir_path: str, n: int) -> int {
-    if not str(os.environ.get("SIGIL_BATCH") or "").strip().lower() in ["1", "true", "yes", "on"] { return n; }
+# `k` ("" = take SIGIL_BATCH / SIGIL_BATCH_K from the environment) is the sweep's
+# explicit K: a given k means batching on at that K.
+def calls_per_run(ir_path: str, n: int, k: str = "") -> int {
+    if (not k) and (not str(os.environ.get("SIGIL_BATCH") or "").strip().lower() in ["1", "true", "yes", "on"]) { return n; }
     with open(ir_path, encoding="utf-8") as fh { ir = load_agir(fh.read()); }
     elig = [c for c in batch_candidates(ir) if dict(c["decision"]).get("eligible")];
     if (not elig) or (n == 0) { return n; }
-    raw = str(os.environ.get("SIGIL_BATCH_K") or "").strip().lower();
-    k = int(dict(elig[0]["decision"]).get("k") or 1);
-    if raw == "all" { k = n; } elif raw.isdigit() and (int(raw) > 0) { k = int(raw); }
-    return n if k <= 1 else int(math.ceil(n / k));
+    raw = str(k or os.environ.get("SIGIL_BATCH_K") or "").strip().lower();
+    kk = int(dict(elig[0]["decision"]).get("k") or 1);
+    if raw == "all" { kk = n; } elif raw.isdigit() and (int(raw) > 0) { kk = int(raw); }
+    return n if kk <= 1 else int(math.ceil(n / kk));
 }
 
-def expected_calls(irs: list[str], sizes: list[int], runs: int, calibrate: bool) -> int {
+def expected_calls(irs: list[str], sizes: list[int], runs: int, calibrate: bool, k: str = "") -> int {
     tot = 0;
     for ir in irs {
-        for n in sizes { tot += calls_per_run(ir, n) * runs; }
+        for n in sizes { tot += calls_per_run(ir, n, k) * runs; }
     }
     return tot + (1 if calibrate else 0);
 }
 
-def child_env(live: bool, workdir: str) -> dict[str, str] {
+# The child's environment. A given `k` compiles the program batched
+# (SIGIL_BATCH=1) and runs it at that K; K = 1 then takes the per-item path of
+# the same artifact, which is the sweep's baseline.
+def child_env(live: bool, workdir: str, k: str = "") -> dict[str, str] {
     env = dict(os.environ);
+    if k {
+        env["SIGIL_BATCH"] = "1";
+        env["SIGIL_BATCH_K"] = str(k);
+    }
     env["AGIR_TUI"] = "0";
     env["AGIR_STEP_BUDGET"] = "100000";
     env["AGIR_PROGRESS"] = os.path.join(workdir, "progress.jsonl");
@@ -95,14 +105,14 @@ def child_env(live: bool, workdir: str) -> dict[str, str] {
     return env;
 }
 
-def run_child(spec: dict[str, any], live: bool) -> dict[str, any] {
+def run_child(spec: dict[str, any], live: bool, k: str = "") -> dict[str, any] {
     wd = str(spec["workdir"]);
     spec_path = os.path.join(wd, "spec.json");
     with open(spec_path, "w", encoding="utf-8") as fh { fh.write(json.dumps(spec, indent=1)); }
     runner = os.path.join(repo_root(), "bench", "batching", "tools", "run_one.jac");
     jac = os.environ.get("SIGIL_JAC") or "jac";
     p = subprocess.run([jac, "run", "--no-serve", runner, "--", spec_path], cwd=repo_root(),
-                       env=child_env(live, wd), capture_output=True, text=True, timeout=3600);
+                       env=child_env(live, wd, k), capture_output=True, text=True, timeout=3600);
     with open(os.path.join(wd, "child.log"), "w", encoding="utf-8") as fh {
         fh.write(str(p.stdout) + "\n----- stderr -----\n" + str(p.stderr));
     }
@@ -116,6 +126,13 @@ with entry:__main__ {
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:];
     live = "--live" in args;
     calibrate = "--calibrate" in args;
+    # --k N|all: run the batched program at that K (SIGIL_BATCH=1, SIGIL_BATCH_K=N);
+    # K = 1 runs the same artifact's per-item path
+    k_opt = _opt(args, "--k", "");
+    if k_opt {
+        os.environ["SIGIL_BATCH"] = "1";
+        os.environ["SIGIL_BATCH_K"] = k_opt;
+    }
     model = _opt(args, "--model", "claude-cc/haiku");
     runs = int(_opt(args, "--runs", "1"));
     sizes = [int(s) for s in _opt(args, "--sizes", "5,20,50").split(",") if s.strip()];
