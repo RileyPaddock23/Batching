@@ -13,7 +13,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 2 | Batched slot + K-scaled budget | merged (PR #6) |
 | 3 | Chunked lowering + unpacking | merged (PR #7) |
 | 4 | Validation + per-item fallback + fallback log | merged (PR #8) |
-| 5 | K parameter end to end, sweep, plots, report skeleton | this PR (dry sweep only; live sweep awaits approval) |
+| 5 | K parameter end to end, sweep, plots, report skeleton | merged (PR #9) |
+| 5b | Live sweep on claude-cc/haiku (1,620 calls), failure analysis, report filled | this PR |
 
 Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
 
@@ -57,12 +58,26 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
    - **Rule for the batched lowering (Step 3):** never put `flow` inline in a loop or comprehension. Launch each chunk through a function whose parameters carry the chunk.
 2. **The mechanical annexes can't load under `jac test`.** `jac test` imports an annex's module inside a synthetic one-level package (`_jac_test_pkg_N`, `_ensure_test_package` in jaclang `testing/impl/test_runner.impl.jac`). `concurrency.jac`/`compiler.jac` import `...sigil_ais`/`...sigil_agir_yaml` (three levels up) and fail with `attempted relative import beyond top-level package`. This is pre-existing: the jac 0.37.25 runner uses the same scheme, and CI never runs these files. `src/lowering_fix_tests.jac` (relative import from `src/`) and annexes next to modules that import absolutely (`bench/batching/tools/golden.test.jac`) work. **Decided:** new compiler tests go in the standalone `src/batching_tests.jac`, named on the CI test line like `lowering_fix_tests.jac`. MockLLM execution scenarios go in `src/compiler/mechanical/scenarios/` and run in CI's new "mechanical-lowering scenarios" step. `KeyedMock` lives there too (`scenarios/keyed_mock.jac`).
 3. **Daemon/serve tests fail if the suites run with `SIGIL_NO_DAEMON`/`SIGIL_NO_SERVE`.** `ensure_daemon` returns `reason: "SIGIL_NO_DAEMON"` before the reasons those tests assert (`src/sigil_daemon.jac:402`). CI sets them only for the chat smoke step; so does our baseline.
-4. **`claude-cc` ignores `max_tokens` and the response format,** and every call carries Claude Code's ~16k-token cached preamble inside `prompt_tokens`. Live numbers on the Max route are therefore reported raw and preamble-adjusted (`--calibrate` measures the per-call overhead). Budget scaling and truncation can't be measured on this route.
+4. **`claude-cc` ignores `max_tokens` and the response format,** and every call carries a fixed cached overhead inside `prompt_tokens`.
+   - **Size:** measured by `--calibrate` on 2026-12-01 at **677 tokens**. An earlier note here said ~16k, wrongly: the provider replaces Claude Code's default system prompt with a one-turn `sigil-slot` agent persona (`--agents … --agent sigil-slot --max-turns 1`), so the ~9–16k of a default `claude -p` call never applies.
+   - **Consequences:** live numbers on the Max route are reported raw and preamble-adjusted. Budget scaling and truncation can't be measured on this route. The result schema reaches the model only through the prompt.
 5. **Byproducts of a live run.**
    - byLLM retries a failed call, so live attempts can exceed the planned count. The offline wiring check, with the claude binary unreachable, recorded 15 attempts for 5 items.
    - The sibling walker turns a worker exception into a `"spawn worker error: …"` result without failing the run, so `run_one` counts these as `worker_errors`.
 6. **csv-clean's `PARALLEL` (`spawn_verifications`) has no reads, writes or `concurrency`.** It resolves to `[self.task]`, one wasted worker call, and is a negative case. The committed `examples/csv-clean/csv-clean.jac` is stale (its worker has no `max_tokens`), so the flag-off reference is always today's transpile of the `.agir`.
 7. **The cookbook has no `PARALLEL` at all** (`results/extract_concurrency.txt`). `extract_concurrency`'s `dlp` key never reports a list carry feeding a `PARALLEL` slot: both positive fixtures show `dlp: []`, while csv-clean gets 7 code-node hits. That is the gap Step 1 fills.
+8. **Batched calls sometimes describe the work instead of answering, and validation can't see it** (live sweep, Step 5b).
+   - **Examples:** "Classified sentiment; output returned inline." for all 50 items of a K = all chunk, in 2 of 5 runs; "Extracted customer email; returned inline in schema_object_wrapper." for a 5-item chunk.
+   - **Why validation passes it:** the results are non-empty strings with the right ids.
+   - **Likely cause:** `BATCH_SEM_RULES` keeps the per-item worker's "give a short result of what you did and where any output landed". The per-item worker carries the same sentence and never did this (0 of 750 items), but at K > 1 the model often wraps answers in a description (28–65% `wordy`) and sometimes drops the answer entirely.
+   - **Follow-ups** are in REPORT §8: reword the batch `sem`, or flag all-identical chunks. Neither is done.
+9. **Most fallbacks are whole chunks of empty results** (`ill_typed`: 145 of 151 ids).
+   - **Outcome:** every re-run succeeded.
+   - **Cause: not verified,** because raw replies are not recorded. A likely one: claude-cc drops `response_format`, so a differently named result field converts to the default `result: ""`, which validation catches as intended.
+10. **Batched calls produce many more completion tokens than their visible answers explain.**
+   - **Size:** about 300 per batched call plus 50 per item (fitted on field_extract at 50 items), against 14–19 per per-item call.
+   - **Cause: not verified.** A likely one is reasoning tokens counted as output.
+   - **Effect:** with the 677-token overhead subtracted, batching only breaks even on total tokens around K = 8.
 
 ## Design decisions (approved plan, condensed)
 
@@ -254,9 +269,30 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 
   **K = 2 costs more prompt tokens than per-item**, even though it halves the calls. Each batched call carries the longer batch `sem` plus the ~177-token result schema, which two items cannot amortize. Break-even is around K = 4. Completion tokens rise at every K > 1 (the `{id, result}` wrapper). These are estimates; the live sweep measures real ones.
 - **`REPORT.md`:** a skeleton with the sections the PDF asks for (method, setup, metrics, sweep results, fallback rate, where accuracy falls, threats, reproduction). Live-sweep numbers are placeholders.
-- **Live sweep (not run):** `jac run --no-serve bench/batching/tools/sweep.jac -- --live --calibrate --max-calls 1471`.
+- **Live sweep:** planned here and run in Step 5b (below): `jac run --no-serve bench/batching/tools/sweep.jac -- --live --calibrate --max-calls 1471`.
   - It makes 1470 calls plus 1 calibration call on claude-cc/haiku, plus retries and fallbacks.
   - Per program: K = 1: 375, K = 2: 190, K = 4: 100, K = 8: 55, all: 15.
+
+## Step 5b as built (live sweep)
+
+- **Approved by the user** ("PR 9 is merged do the full sweep") on 2026-12-01. Branch `chris-step-5b-live-sweep`. The run is logged in `SPENDING.md`.
+- **The run:**
+  - **Two parts, one results directory** (`results/sweep-live/`). First 2 cells plus calibration in the foreground (16 s) to check the live path; then the other 148 cells, resumed in the background (27 min 18 s).
+  - **Environment:** Claude Code's session variables (`CLAUDECODE`, `CLAUDE_CODE_*`, `CLAUDE_PID`, `CLAUDE_EFFORT`) and `ANTHROPIC_API_KEY` were unset, so the `claude -p` subprocesses ran as plain CLI calls on the Max login.
+- **Totals:**
+  - 150 runs; 1,620 calls (750 per-item, 720 batched, 150 fallback) plus 2 calibration calls;
+  - 0 call errors and 0 worker errors;
+  - 1.61M prompt tokens (88% cache read) and 0.35M completion tokens. API-equivalent ≈ $0.22.
+- **Results:** `REPORT.md` §1–§8, `results/sweep-live/analysis.md`, `summary.md` and the two figures. In short:
+  - **Calls** fall to 0.29 per item.
+  - **Prompt tokens, adjusted** (overhead subtracted): break-even at K = 2, −65% to −68% at K = all.
+  - **Completion tokens** rise 3–11×.
+  - **Latency:** no gain, because per-item calls already run 16 at a time.
+  - **Accuracy** falls at K = 2 for field_extract (3 items in 250) and at K = all for review_sentiment (2 blank 50-item chunks). See Findings 8–10.
+- **New tool:** `tools/live_analysis_py.py` writes `analysis.md`.
+  - It classifies every item by what the verifier saw. Its answer extraction mirrors `run_one.jac` `extract_answer`, and it reports any item where the two disagree (0 in this sweep).
+  - It reads the per-run JSONs in `results/sweep-live/runs/`. They stay local and gitignored, as for the dry sweep (772 KB), and they are the only copy of the raw outputs.
+- **Plot fix:** `plots_py.py` now alternates label sides in left-to-right order, not K order. Two live panels had overlapping labels. The dry figures were re-rendered with the fix.
 
 ## Bench layout
 
@@ -268,4 +304,5 @@ See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag
 2. ~~Where do the tests go?~~ `src/batching_tests.jac` plus `src/compiler/mechanical/scenarios/`, both in CI. `golden.test.jac` stays out of CI on purpose: its hashes are tied to the recording toolchain (jac/Python/PyYAML), and CI's Python may differ.
 3. ~~Departures~~: `truncated` is reported after all (Step 4); the batch `sem` without the "ONE parallel worker" sentence stands (Step 2).
 4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
-5. Where is the course staff's frozen program set (needed in Step 5)?
+5. Where is the course staff's frozen program set (needed in Step 5)? Still unknown: the live sweep covers the two development fixtures only.
+6. Should the descriptive-answer failure mode (Finding 8) be fixed in a further step? REPORT §8 lists options (a) reword the batch `sem`, (b) flag all-identical chunks, (c) program-supplied answer checks. Each needs another live run to measure.
