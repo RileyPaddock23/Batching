@@ -1,0 +1,72 @@
+{
+ "fixture": "field_extract",
+ "size": 5,
+ "run": 0,
+ "mode": "dry",
+ "model": "KeyedMock (dry)",
+ "batch": "1",
+ "k": "4",
+ "lowered_sha12": "9483524035ce",
+ "cpu_count": 12,
+ "calls": {
+  "total": 2,
+  "by_slot": {
+   "extract_emails_batch_worker": 2
+  },
+  "distinct_args_by_slot": {
+   "extract_emails_batch_worker": 2
+  },
+  "arg_log": [
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 134866498741952,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=4, item='[c05] From: lena.k@posteo.de. Subject: damag"
+    }
+   },
+   {
+    "slot": "extract_emails_batch_worker",
+    "thread": 134866507134656,
+    "args": {
+     "items": "[ExtractEmailsBatchItem(id=0, item='[c01] Order #4471 for Dana Whitfield shipped"
+    }
+   }
+  ]
+ },
+ "tokens": {
+  "estimated": true,
+  "prompt": 996,
+  "completion": 98
+ },
+ "latency_s": 2.328,
+ "accuracy": 1.0,
+ "worker_errors": 0,
+ "correct": [
+  true,
+  true,
+  true,
+  true,
+  true
+ ],
+ "outputs": [
+  "dana.whitfield@northwind.io",
+  "marcus.ito88@mailbox.org",
+  "priya.raman@fastmail.com",
+  "olu.adebayo@gmail.com",
+  "lena.k@posteo.de"
+ ],
+ "gold": [
+  "dana.whitfield@northwind.io",
+  "marcus.ito88@mailbox.org",
+  "priya.raman@fastmail.com",
+  "olu.adebayo@gmail.com",
+  "lena.k@posteo.de"
+ ],
+ "nodes": [
+  "extract_emails",
+  "save_emails",
+  "done"
+ ],
+ "report": "FieldExtract | outputs_file=outputs.json | emails=['dana.whitfield@northwind.io', 'marcus.ito88@mailbox.org', 'priya.raman@fastmail.com', 'olu.adebayo@gmail.com', 'lena.k@posteo.de']",
+ "error": ""
+}

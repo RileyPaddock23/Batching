@@ -47,6 +47,16 @@ def make_responder(data: dict[str, any]) -> any {
     tags = [str(TAG_RE.search(str(s)).group(1)) for s in list(data.get("items") or []) if TAG_RE.search(str(s))];
     gold_by_tag = dict(zip(tags, [str(g) for g in list(data.get("gold") or [])]));
     def respond(slot: str, args: dict[str, any]) -> any {
+        # a batched slot: one {id, result} per item, each item answered from gold
+        if isinstance(args.get("items"), list) {
+            rows: list[dict[str, any]] = [];
+            for it in list(args.get("items")) {
+                mi = TAG_RE.search(str(getattr(it, "item", "")));
+                got = gold_by_tag.get(str(mi.group(1)), "ok") if mi else "ok";
+                rows.append({"id": int(getattr(it, "id", -1)), "result": got});
+            }
+            return rows;
+        }
         for v in args.values() {
             if isinstance(v, str) {
                 m = TAG_RE.search(v);
@@ -99,6 +109,15 @@ def _tok(text: str) -> int {
     } except Exception {
         return int(len(str(text)) / 4);
     }
+}
+
+# The structured-output schema a call sends as response_format (a batched slot
+# sends its list-of-results schema; a plain str slot sends none). It is prompt
+# input like the messages, so a dry-run estimate that skipped it would flatter
+# batching.
+def _schema_text(params: any) -> str {
+    rf = dict(params).get("response_format") if isinstance(params, dict) else None;
+    return json.dumps(rf) if rf else "";
 }
 
 # Sum the sigil_observe records: one JSON line per model call.
@@ -218,7 +237,7 @@ def run_program(spec: dict[str, any]) -> dict[str, any] {
                  "distinct_args_by_slot": {s: len(set(v)) for (s, v) in seen_args.items()},
                  "arg_log": list(mock.arg_log)};
         tokens = {"estimated": True,
-                  "prompt": sum([_tok(p) for p in mock.prompts]),
+                  "prompt": sum([_tok(p) for p in mock.prompts]) + sum([_tok(_schema_text(sp)) for sp in mock.seen]),
                   "completion": sum([_tok(r) for r in mock.replies])};
     } else {
         o = read_obs(obs);

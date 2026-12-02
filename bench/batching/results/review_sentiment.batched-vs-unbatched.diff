@@ -1,0 +1,131 @@
+--- off/review_sentiment.jac	2026-12-01 21:47:07.320642525 -0500
++++ on/review_sentiment.jac	2026-12-01 21:47:09.010602212 -0500
+@@ -1854,6 +1854,65 @@
+ # ===== COGNITIVE SLOTS (SELECT / EXTRACT / MUTATE / GENERATE / DELEGATE) =====
+ def label_reviews_worker(task: str) -> str by llm(max_tokens=2500);
+ sem label_reviews_worker = "Classify the sentiment of this one customer review. Answer with exactly one word: positive, negative or neutral. You are ONE parallel worker handling a single sub-task from a larger fan-out. Do just this sub-task fully and return a short result of what you did and where any output landed.";
++# ----- batching runtime (SIGIL_BATCH) -----
++glob _BATCH_K: dict[str, int] = {};
++def _batch_k(k_default: int, n: int) -> int {
++    import os;
++    raw = str(os.environ.get("SIGIL_BATCH_K", "")).strip().lower();
++    k = k_default;
++    if raw == "all" { k = n; }
++    elif raw.isdigit() and (int(raw) > 0) { k = int(raw); }
++    return max(1, k);
++}
++def _batch_payload(rows: list[list[any]]) -> str {
++    import json;
++    return json.dumps(rows);
++}
++def _batch_payload_rows(payload: str) -> list[list[any]] {
++    import json;
++    return list(json.loads(payload));
++}
++def _batch_unpack_strict(nid: str, n: int, sibs: list[any]) -> list[str] {
++    out: list[str] = [""] * n;
++    for s in sibs {
++        if not s.ok {
++            raise RuntimeError("batched PARALLEL " + nid + ": chunk " + str(s.cidx) + " failed: " + str(s.error));
++        }
++        want = sorted([int(it.id) for it in list(s.items)]);
++        got = sorted([int(r.id) for r in list(s.results)]);
++        if got != want {
++            raise RuntimeError("batched PARALLEL " + nid + ": chunk " + str(s.cidx) + " answered ids " + str(got) + " for items " + str(want) + " (missing, duplicate or unknown ids)");
++        }
++        for r in list(s.results) { out[int(r.id)] = str(r.result); }
++    }
++    return out;
++}
++def _batch_budget(k: int, per_item: int) -> int {
++    import os;
++    cap = 16384;
++    raw = str(os.environ.get("SIGIL_BATCH_MAX_TOKENS", "")).strip();
++    if raw.isdigit() and (int(raw) > 0) { cap = int(raw); }
++    return min(max(1, k) * (per_item + 24) + 64, cap);
++}
++# ----- end batching runtime -----
++# ----- batched slot for PARALLEL label_reviews (SIGIL_BATCH) -----
++obj LabelReviewsBatchItem {
++    has id: int = -1;
++    has item: str = "";
++}
++sem LabelReviewsBatchItem = "One sub-task of the fan-out, tagged with its id.";
++sem LabelReviewsBatchItem.id = "The item id. Copy it unchanged into the result for this item.";
++sem LabelReviewsBatchItem.item = "The sub-task, exactly as a single worker would receive it.";
++obj LabelReviewsBatchResult {
++    has id: int = -1;
++    has result: str = "";
++}
++sem LabelReviewsBatchResult = "The result for exactly one item.";
++sem LabelReviewsBatchResult.id = "The id of the item this result answers.";
++sem LabelReviewsBatchResult.result = "The result for that item alone.";
++def label_reviews_batch_worker(items: list[LabelReviewsBatchItem]) -> list[LabelReviewsBatchResult] by llm(max_tokens=_batch_budget(_BATCH_K.get("label_reviews", 4), 2500), max_output_retries=0);
++sem label_reviews_batch_worker = "Classify the sentiment of this one customer review. Answer with exactly one word: positive, negative or neutral. You are a parallel worker handling several independent sub-tasks from a larger fan-out; each comes as an item with an integer id. Do each item's sub-task fully, exactly as if it were the only one, and give a short result of what you did and where any output landed. Return exactly one result per input item, with that item's id copied unchanged. Do not merge, split, skip, reorder or invent items, and never let one item's content affect another item's result.";
++# ----- end batched slot label_reviews -----
+ 
+ # ===== NODES =====
+ node LabelReviews {}
+@@ -1872,9 +1931,28 @@
+         _progress("label_reviews");
+         # PARALLEL label_reviews: fan out workers concurrently (isolation: shared_read; siblings write-isolated by idx, worktree isolation deferred to host runtime)
+         _tasks = [str(_x) for _x in self.reviews];
+-        _futs = [_fork_sib_label_reviews(_t, _i) for (_i, _t) in enumerate(_tasks)];
+-        _sibs = [wait _f for _f in _futs];
+-        self.labels = list(_as_list_carry([_s.result for _s in _sibs]));
++        # ----- batched fan-out (SIGIL_BATCH) -----
++        _results: list[str] = [];
++        _bk = _batch_k(4, len(_tasks));
++        if _bk <= 1 {
++            _futs = [_fork_sib_label_reviews(_t, _i) for (_i, _t) in enumerate(_tasks)];
++            _sibs = [wait _f for _f in _futs];
++            _results = [_s.result for _s in _sibs];
++        } else {
++            _BATCH_K["label_reviews"] = _bk;
++            _chunks: list[str] = [];
++            _cur: list[list[any]] = [];
++            for (_i, _t) in enumerate(_tasks) {
++                _cur.append([_i, _t]);
++                if len(_cur) >= _bk { _chunks.append(_batch_payload(_cur)); _cur = []; }
++            }
++            if _cur { _chunks.append(_batch_payload(_cur)); }
++            _bfuts = [_fork_batch_label_reviews(_c, _ci) for (_ci, _c) in enumerate(_chunks)];
++            _bsibs = [wait _f for _f in _bfuts];
++            _results = _batch_unpack_strict("label_reviews", len(_tasks), _bsibs);
++        }
++        self.labels = list(_as_list_carry(_results));
++        # ----- end batched fan-out -----
+         visit [-->][?:SaveLabels];
+     }
+ 
+@@ -1910,6 +1988,30 @@
+ def _fork_sib_label_reviews(t: str, i: int) -> any {
+     return flow (root spawn ReviewSentimentLabelReviewsSib(task=t, idx=i));
+ }
++# ----- batched chunk walker for label_reviews_batch_worker (SIGIL_BATCH) -----
++
++walker ReviewSentimentLabelReviewsBatchSib {
++    has payload: str = "[]";
++    has cidx: int = 0;
++    has items: list[LabelReviewsBatchItem] = [];
++    has results: list[LabelReviewsBatchResult] = [];
++    has ok: bool = True;
++    has error: str = "";
++    can run with Root entry {
++        try {
++            self.items = [LabelReviewsBatchItem(id=int(_p[0]), item=str(_p[1])) for _p in _batch_payload_rows(self.payload)];
++            self.results = list(label_reviews_batch_worker(self.items));
++        } except Exception as _e {
++            self.error = str(_e)[:300];
++            self.ok = False;
++        }
++    }
++}
++
++def _fork_batch_label_reviews(payload: str, c: int) -> any {
++    return flow (root spawn ReviewSentimentLabelReviewsBatchSib(payload=payload, cidx=c));
++}
++# ----- end batched chunk walker label_reviews_batch_worker -----
+ 
+ # ===== ENTRYPOINT =====
+ glob _EJ_PARAM_KEYS: list[any] = ['reviews'];

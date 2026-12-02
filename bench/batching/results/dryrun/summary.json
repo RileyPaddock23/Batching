@@ -22,7 +22,7 @@
    "completion_tokens": 5,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.419,
+   "latency_s": 2.395,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -39,7 +39,7 @@
    "completion_tokens": 20,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.406,
+   "latency_s": 2.376,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -56,7 +56,7 @@
    "completion_tokens": 50,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.465,
+   "latency_s": 2.503,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -73,7 +73,7 @@
    "completion_tokens": 39,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.38,
+   "latency_s": 2.31,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -90,7 +90,7 @@
    "completion_tokens": 154,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.337,
+   "latency_s": 2.402,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
@@ -107,7 +107,7 @@
    "completion_tokens": 390,
    "tokens_estimated": true,
    "prompt_tokens_adjusted": null,
-   "latency_s": 2.483,
+   "latency_s": 2.445,
    "accuracy": 1.0,
    "worker_errors": 0,
    "error": ""
