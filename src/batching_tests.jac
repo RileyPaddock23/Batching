@@ -341,19 +341,20 @@ test "SIGIL_BATCH=1 lowers programs with no batchable PARALLEL byte-identically"
 # The batched slot (Step 2)
 # ---------------------------------------------------------------------------
 
-# A batched module minus everything the batching emitter marked: what must be
-# left is the flag-off module, byte for byte.
+# A batched module minus everything the batching emitter marked (runtime, slot,
+# fan-out, chunk walker blocks).
 def _strip_batch_blocks(src: str) -> str {
+    starts = ["# ----- batching runtime (SIGIL_BATCH) -----", "# ----- batched slot for PARALLEL ",
+              "# ----- batched fan-out (SIGIL_BATCH) -----", "# ----- batched chunk walker for "];
+    ends = ["# ----- end batching runtime -----", "# ----- end batched slot ",
+            "# ----- end batched fan-out -----", "# ----- end batched chunk walker "];
     keep: list[str] = [];
     skipping = False;
     for ln in src.split("\n") {
-        if ln.startswith("# ----- batching runtime (SIGIL_BATCH) -----") or ln.startswith("# ----- batched slot for PARALLEL ") {
-            skipping = True;
-        }
+        t = ln.strip();
+        if any([t.startswith(m) for m in starts]) { skipping = True; }
         if not skipping { keep.append(ln); }
-        if ln.startswith("# ----- end batching runtime -----") or ln.startswith("# ----- end batched slot ") {
-            skipping = False;
-        }
+        if any([t.startswith(m) for m in ends]) { skipping = False; }
     }
     return "\n".join(keep);
 }
@@ -370,15 +371,77 @@ def _lower_budget(fx: str, budget: str) -> str {
     }
 }
 
-test "SIGIL_BATCH=1 only adds the marked batched-slot blocks to an eligible program" {
-    for fx in ["review_sentiment", "field_extract"] {
+test "SIGIL_BATCH=1 changes an eligible program only inside its marked batching blocks" {
+    # Batching ADDS the runtime, the batched slot and the chunk walker, and
+    # REPLACES the node's per-item launch-and-join (three lines) with the batched
+    # fan-out, which keeps that launch for K <= 1.
+    for (fx, nid, join) in [("review_sentiment", "label_reviews", "        self.labels = list(_as_list_carry([_s.result for _s in _sibs]));"),
+                            ("field_extract", "extract_emails", "        self.emails = list(_as_list_carry([_s.result for _s in _sibs]));")] {
         on = _lower(_fixture(fx), fx, "1");
         off = _lower(_fixture(fx), fx, "");
-        assert on != off, fx + ": no batched slot was emitted";
-        assert on.count("# ----- batching runtime (SIGIL_BATCH) -----") == 1, fx;
-        assert on.count("# ----- batched slot for PARALLEL ") == 1, fx;
-        assert _strip_batch_blocks(on) == off, fx + ": batching changed something outside its marked blocks";
+        replaced = ["        _futs = [_fork_sib_" + nid + "(_t, _i) for (_i, _t) in enumerate(_tasks)];",
+                    "        _sibs = [wait _f for _f in _futs];", join];
+        off_lines = off.split("\n");
+        for r in replaced {
+            assert off_lines.count(r) == 1, fx + ": expected once in the flag-off module: " + r;
+            off_lines.remove(r);
+        }
+        for m in ["# ----- batching runtime (SIGIL_BATCH) -----", "# ----- batched slot for PARALLEL ",
+                  "        # ----- batched fan-out (SIGIL_BATCH) -----", "# ----- batched chunk walker for "] {
+            assert on.count(m) == 1, fx + ": " + m;
+        }
+        assert _strip_batch_blocks(on) == "\n".join(off_lines), fx + ": batching changed something outside its marked blocks";
     }
+}
+
+test "the batched fan-out picks K at run time, chunks through the batched slot and joins over _results" {
+    src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
+    block = src[src.index("        # ----- batched fan-out (SIGIL_BATCH) -----"):src.index("        # ----- end batched fan-out -----")];
+    for ln in ["        _results: list[str] = [];",
+               "        _bk = _batch_k(4, len(_tasks));",
+               "        if _bk <= 1 {",
+               "            _futs = [_fork_sib_label_reviews(_t, _i) for (_i, _t) in enumerate(_tasks)];",
+               "            _results = [_s.result for _s in _sibs];",
+               "            _BATCH_K[\"label_reviews\"] = _bk;",
+               "                if len(_cur) >= _bk { _chunks.append(_batch_payload(_cur)); _cur = []; }",
+               "            _bfuts = [_fork_batch_label_reviews(_c, _ci) for (_ci, _c) in enumerate(_chunks)];",
+               "            _results = _batch_unpack_strict(\"label_reviews\", len(_tasks), _bsibs);",
+               "        self.labels = list(_as_list_carry(_results));"] {
+        assert ln in block.split("\n"), ln;
+    }
+    # the walker emitter drops a node's successor visits if its body says "visit"
+    assert ("visit" not in block) and ("disengage" not in block), block;
+    rest = src[src.index("        # ----- end batched fan-out -----"):];
+    assert rest.index("visit [-->][?:SaveLabels];") < rest.index("\n    }"), "the successor visit no longer follows the fan-out";
+}
+
+test "a chunk crosses the flow boundary as a string, and its walker calls the batched slot once" {
+    src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
+    for ln in ["walker ReviewSentimentLabelReviewsBatchSib {", "    has payload: str = \"[]\";",
+               "    has results: list[LabelReviewsBatchResult] = [];",
+               "            self.items = [LabelReviewsBatchItem(id=int(_p[0]), item=str(_p[1])) for _p in _batch_payload_rows(self.payload)];",
+               "            self.results = list(label_reviews_batch_worker(self.items));",
+               "def _fork_batch_label_reviews(payload: str, c: int) -> any {",
+               "    return flow (root spawn ReviewSentimentLabelReviewsBatchSib(payload=payload, cidx=c));"] {
+        assert ln in src.split("\n"), ln;
+    }
+    # the per-item sibling and its launcher stay (K <= 1 and, later, the fallback)
+    assert "def _fork_sib_label_reviews(t: str, i: int) -> any {" in src;
+}
+
+test "every join kind is written over _results exactly as the per-item path writes it" {
+    base = _fixture("review_sentiment");
+    cases = [("str", "        self.labels = \"\\n\\n\".join([str(_r) for _r in _results]);",
+                     "        self.labels = \"\\n\\n\".join([str(_s.result) for _s in _sibs]);"),
+             ("any", "        self.labels = _results;", "        self.labels = [_s.result for _s in _sibs];")];
+    for (ty, on_join, off_join) in cases {
+        text = base.replace("labels:       { type: list[str],", "labels:       { type: " + ty + ",");
+        on = _lower(text, "review_sentiment", "1");
+        assert on_join in on.split("\n"), ty + ": " + on_join;
+        assert off_join in _lower(text, "review_sentiment", "").split("\n"), ty + ": " + off_join;
+    }
+    nowrite = base.replace("    reads: [reviews]\n    writes: [labels]", "    reads: [reviews]\n    writes: []");
+    assert "        _spawn_results = _results;" in _lower(nowrite, "review_sentiment", "1").split("\n");
 }
 
 test "the batched slot has id-tagged item and result objects and a typed list signature" {
