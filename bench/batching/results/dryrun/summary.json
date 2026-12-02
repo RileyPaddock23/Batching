@@ -1,0 +1,116 @@
+{
+ "live": false,
+ "model": "KeyedMock (dry)",
+ "sizes": [
+  5,
+  20,
+  50
+ ],
+ "runs": 1,
+ "expected_calls": 150,
+ "calibration_prompt_tokens_per_call": 0,
+ "runs_detail": [
+  {
+   "fixture": "review_sentiment",
+   "size": 5,
+   "run": 0,
+   "calls": 5,
+   "distinct_inputs_by_slot": {
+    "label_reviews_worker": 5
+   },
+   "prompt_tokens": 662,
+   "completion_tokens": 5,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.336,
+   "accuracy": 1.0,
+   "worker_errors": 0,
+   "error": ""
+  },
+  {
+   "fixture": "review_sentiment",
+   "size": 20,
+   "run": 0,
+   "calls": 20,
+   "distinct_inputs_by_slot": {
+    "label_reviews_worker": 17
+   },
+   "prompt_tokens": 2581,
+   "completion_tokens": 20,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.392,
+   "accuracy": 0.9,
+   "worker_errors": 0,
+   "error": ""
+  },
+  {
+   "fixture": "review_sentiment",
+   "size": 50,
+   "run": 0,
+   "calls": 50,
+   "distinct_inputs_by_slot": {
+    "label_reviews_worker": 17
+   },
+   "prompt_tokens": 6243,
+   "completion_tokens": 50,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.451,
+   "accuracy": 0.56,
+   "worker_errors": 0,
+   "error": ""
+  },
+  {
+   "fixture": "field_extract",
+   "size": 5,
+   "run": 0,
+   "calls": 5,
+   "distinct_inputs_by_slot": {
+    "extract_emails_worker": 5
+   },
+   "prompt_tokens": 786,
+   "completion_tokens": 39,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.316,
+   "accuracy": 1.0,
+   "worker_errors": 0,
+   "error": ""
+  },
+  {
+   "fixture": "field_extract",
+   "size": 20,
+   "run": 0,
+   "calls": 20,
+   "distinct_inputs_by_slot": {
+    "extract_emails_worker": 17
+   },
+   "prompt_tokens": 3112,
+   "completion_tokens": 158,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.36,
+   "accuracy": 0.85,
+   "worker_errors": 0,
+   "error": ""
+  },
+  {
+   "fixture": "field_extract",
+   "size": 50,
+   "run": 0,
+   "calls": 50,
+   "distinct_inputs_by_slot": {
+    "extract_emails_worker": 17
+   },
+   "prompt_tokens": 7656,
+   "completion_tokens": 360,
+   "tokens_estimated": true,
+   "prompt_tokens_adjusted": null,
+   "latency_s": 2.525,
+   "accuracy": 0.34,
+   "worker_errors": 0,
+   "error": ""
+  }
+ ]
+}

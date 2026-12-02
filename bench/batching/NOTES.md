@@ -1,0 +1,95 @@
+# Batching LLM calls in AG-IR `PARALLEL` — running notes
+
+Project: a SIGIL compiler pass that packs the independent per-item LLM calls of a list-driven `PARALLEL` into batched slot calls. It validates each batched answer, re-runs only the failed items through the original worker, and measures calls, latency, tokens and accuracy across batch sizes K. The requirements are in the course overview (*583 Project: Batching LLM Calls in AG-IR Loops*). Every step lands as its own PR into `chris`.
+
+## Status
+
+| Step | What | State |
+|---|---|---|
+| 0a | Sync `chris` with upstream sigil `main` `2a379f5` (jac 0.40.2); fix `examples/run-on-claude.sh` for the sidecar layout | merged (PR #2) |
+| 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | this PR |
+| 0c (proposed) | Fix the fan-out late-binding bug (Finding 1) before measuring any baseline | **awaiting decision** |
+| 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | not started |
+| 2 | Batched slot + K-scaled budget | not started |
+| 3 | Chunked lowering + unpacking | not started |
+| 4 | Validation + per-item fallback + fallback log | not started |
+| 5 | K parameter end to end, sweep, plots, report skeleton | not started |
+
+Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
+
+## Test baseline (jac 0.40.2, `chris` @ `0a65cfb`, no model calls)
+
+Run under a scrubbed environment so nothing can reach a model: API keys unset, `SIGIL_CLAUDE` unset, `SIGIL_CLAUDE_BIN=/nonexistent`, `SIGIL_KEYLESS_SEARCH=0`, `SIGIL_CHATGPT_SEARCH=0`, `AGIR_TUI=0`. As in CI, only the chat smoke step sets `SIGIL_NO_DAEMON=1 SIGIL_NO_SERVE=1`.
+
+| Suite | Command | Result |
+|---|---|---|
+| CI main | `jac test src/*.test.jac src/report_fix_tests.jac src/lowering_fix_tests.jac` | 478 passed |
+| CI AI compiler | `jac test src/compiler/ai/*.test.jac` | 235 passed |
+| CI scenarios | `jac run --no-serve src/compiler/ai/scenarios/{spec_loop,adjudicate,workflow_loop,lift_e2e,lift_direct,runtime_budget,raise2_canonicalize}.jac` | 7/7 rc=0 |
+| CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
+| Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
+| Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
+
+**Known failures to ignore in later steps:** the `concurrency.test.jac` and `compiler.test.jac` load errors. Any other failure is new.
+
+## Findings
+
+1. **The `PARALLEL` fan-out hands most siblings the wrong item once the list is longer than the thread pool.**
+   - **Where:** `compiler.jac` (the `PARALLEL` branch of `_emit_walker`) emits `_futs = [flow (root spawn <W><Node>Sib(task=_t, idx=_i)) for (_i, _t) in enumerate(_tasks)];`.
+   - **Mechanism:** jac lowers `flow X` to `thread_run(lambda: X)` (jaclang `compiler/backends/py/jcir_gen_pass.impl/stmt.impl.jac`, `exit_concurrent_expr`), and `thread_run` submits it to the shared pool (`runtime/impl/runtime.impl.jac`, `JacContext.thread_run`). The lambda captures the comprehension variables `_t`/`_i` by reference. A sibling still queued when the comprehension finishes reads the final `_t`.
+   - **Pool size** is min(32, CPUs + 4), which is 16 on the 12-CPU dev box.
+   - **Evidence:** a dry run, where KeyedMock records each worker call's real arguments (`results/dryrun/*_n50_r0.json`, `calls.arg_log`). At 50 items the worker received only **17 distinct items**; `[r50]` was received 34 times. At 20 items: 17 distinct. At 5 items: 5 distinct. Dry-run accuracy, which is 1.0 by construction, falls to 0.90/0.56 (sentiment) and 0.85/0.34 (email) at 20/50 items.
+   - **Impact:**
+     - Spec §4.4.4 says "one sibling per element"; the lowering violates it for any list-driven `PARALLEL` with more items than pool threads.
+     - The unbatched (K = 1) baseline is wrong at the 20- and 50-item sizes the PDF asks for.
+     - The batched lowering has to avoid the same trap: it also uses `flow` per chunk.
+   - **Proposed fix (Step 0c, pending your decision):** bind each sibling's arguments at call time. Emit a per-node helper `def _fork_<node>(t: str, i: int) -> any { return flow (root spawn <Sib>(task=t, idx=i)); }` and call it in the comprehension; each call gets its own `t`/`i`. This changes flag-off output, so the goldens would be re-recorded on `chris` after the fix merges. It is also worth reporting upstream.
+2. **The mechanical annexes can't load under `jac test`.** `jac test` imports an annex's module inside a synthetic one-level package (`_jac_test_pkg_N`, `_ensure_test_package` in jaclang `testing/impl/test_runner.impl.jac`). `concurrency.jac`/`compiler.jac` import `...sigil_ais`/`...sigil_agir_yaml` (three levels up) and fail with `attempted relative import beyond top-level package`. This is pre-existing: the jac 0.37.25 runner uses the same scheme, and CI never runs these files. `src/lowering_fix_tests.jac` (relative import from `src/`) and annexes next to modules that import absolutely (`bench/batching/tools/golden.test.jac`) work. **Proposal:** put new compiler tests in a standalone `src/batching_tests.jac` named on the CI line, like `lowering_fix_tests.jac`.
+3. **Daemon/serve tests fail if the suites run with `SIGIL_NO_DAEMON`/`SIGIL_NO_SERVE`.** `ensure_daemon` returns `reason: "SIGIL_NO_DAEMON"` before the reasons those tests assert (`src/sigil_daemon.jac:402`). CI sets them only for the chat smoke step; so does our baseline.
+4. **`claude-cc` ignores `max_tokens` and the response format,** and every call carries Claude Code's ~16k-token cached preamble inside `prompt_tokens`. Live numbers on the Max route are therefore reported raw and preamble-adjusted (`--calibrate` measures the per-call overhead). Budget scaling and truncation can't be measured on this route.
+5. **Byproducts of a live run.**
+   - byLLM retries a failed call, so live attempts can exceed the planned count. The offline wiring check, with the claude binary unreachable, recorded 15 attempts for 5 items.
+   - The sibling walker turns a worker exception into a `"spawn worker error: …"` result without failing the run, so `run_one` counts these as `worker_errors`.
+6. **csv-clean's `PARALLEL` (`spawn_verifications`) has no reads, writes or `concurrency`.** It resolves to `[self.task]`, one wasted worker call, and is a negative case. The committed `examples/csv-clean/csv-clean.jac` is stale (its worker has no `max_tokens`), so the flag-off reference is always today's transpile of the `.agir`.
+7. **The cookbook has no `PARALLEL` at all** (`results/extract_concurrency.txt`). `extract_concurrency`'s `dlp` key never reports a list carry feeding a `PARALLEL` slot: both positive fixtures show `dlp: []`, while csv-clean gets 7 code-node hits. That is the gap Step 1 fills.
+
+## Design decisions (approved plan, condensed)
+
+- **`batch:` field on the `PARALLEL` instruction.**
+  - Eligible: `{eligible: true, k: 4, list_carry, worker, batch_worker, item_type: str, element_type, result_type: str, join: text|list|raw|none, source: analysis|author}`.
+  - Rejected: `{eligible: false, reason: "<code>: <detail>"}`.
+  - Written by `annotate_batch(ir)` in `concurrency.jac`, a pre-pass in `_transpile` that runs only when `SIGIL_BATCH=1`. The lowering only reads it. Hand-authored `eligible: false` is kept; a hand-authored `eligible: true` is re-validated.
+- **Flags:**
+  - `SIGIL_BATCH=1` (compile time) emits the batched path.
+  - `SIGIL_BATCH_K=<n>|all`, `SIGIL_BATCH_LOG=<path>` and `SIGIL_BATCH_MAX_TOKENS=<n>` are read at run time.
+  - Documented in `docs/reference/skill-compilation.md`; `configuration.md` covers only graph keys.
+- **Batched slot:** `def <id>_batch_worker(items: list[<Arch>BatchItem]) -> list[<Arch>BatchResult] by llm(max_tokens=_batch_budget_<id>(), max_output_retries=0)`.
+  - The item and result objects have `id: int = -1` and `item`/`result: str = ""`, so a bad field can't fail the whole chunk.
+  - The `sem` is the node `doc` plus batch rules: one result per id, same ids, no merging, reordering or invention, and no cross-item influence. The "ONE parallel worker" sentence is dropped because it contradicts K items.
+- **Budget:** `min(K × (P + 24) + 64, SIGIL_BATCH_MAX_TOKENS or 16384)`, where P = `_slot_budget("str")`.
+  - It depends on K only, never on chunk length: `llm(...)` writes call params onto the shared `llm` object.
+  - `SIGIL_SLOT_BUDGET=0` means no cap.
+- **Validation:**
+  - Per-item reasons: `missing` / `duplicate` / `unknown_id` / `ill_typed` (an empty or non-string result).
+  - Whole-chunk reasons: `call_error` / `parse_error`. Truncation can't be told apart inside the walker and is logged as `parse_error`.
+  - Failed items re-run concurrently through the existing per-item sibling walker, strictly after the batch phase.
+- **Fallback log:** JSONL at `SIGIL_BATCH_LOG`, one `fallback` record per (chunk, reason) and one `summary` record per node execution, plus a `_BATCH_STATS` module glob.
+- **Eligibility:**
+  - the fan-out resolves, by the lowering's own rule, to a list read carry;
+  - the worker has no real autonomy tools;
+  - no G6_PAR issue names the node;
+  - the join is text, list, `any` or none;
+  - no name collision;
+  - no author opt-out.
+
+## Bench layout
+
+See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag_off.json` the flag-off hashes, `tools/` the report, golden, mock and runner tools, and `results/` the committed outputs.
+
+## Open questions
+
+1. Fix the fan-out bug (Finding 1) as Step 0c before Step 1? Recommended. And report it upstream?
+2. New compiler tests in a standalone `src/batching_tests.jac` (Finding 2)? And should a CI step run it plus `bench/batching/tools/golden.test.jac`?
+3. Approve the two departures from `prompt.md`: `parse_error` instead of `truncated`, and a batch `sem` without the "ONE parallel worker" sentence.
+4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
+5. Where is the course staff's frozen program set (needed in Step 5)?
