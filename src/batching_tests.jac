@@ -22,7 +22,8 @@ Run with `jac test src/batching_tests.jac`.
 """
 
 import os;
-import from .compiler.mechanical.compiler { transpile_ir }
+import from .compiler.mechanical.compiler { transpile_ir, _batch_budget }
+import from .compiler.mechanical.batching { batch_active, BATCH_SEM_RULES }
 import from .compiler.mechanical.concurrency { batch_candidates, annotate_batch, extract_concurrency, batch_report }
 import from .sigil_agir_yaml { load_agir, dump_agir }
 
@@ -336,9 +337,111 @@ test "SIGIL_BATCH=1 lowers programs with no batchable PARALLEL byte-identically"
     }
 }
 
-test "Step 1 only annotates: SIGIL_BATCH=1 still lowers the batchable fixtures unchanged" {
-    # Replaced in Step 2, when the batched slot is emitted for eligible nodes.
-    for fx in ["review_sentiment", "field_extract"] {
-        assert _lower(_fixture(fx), fx, "1") == _lower(_fixture(fx), fx, ""), fx;
+# ---------------------------------------------------------------------------
+# The batched slot (Step 2)
+# ---------------------------------------------------------------------------
+
+# A batched module minus everything the batching emitter marked: what must be
+# left is the flag-off module, byte for byte.
+def _strip_batch_blocks(src: str) -> str {
+    keep: list[str] = [];
+    skipping = False;
+    for ln in src.split("\n") {
+        if ln.startswith("# ----- batching runtime (SIGIL_BATCH) -----") or ln.startswith("# ----- batched slot for PARALLEL ") {
+            skipping = True;
+        }
+        if not skipping { keep.append(ln); }
+        if ln.startswith("# ----- end batching runtime -----") or ln.startswith("# ----- end batched slot ") {
+            skipping = False;
+        }
     }
+    return "\n".join(keep);
+}
+
+# The lowering of a fixture with SIGIL_BATCH=1 and SIGIL_SLOT_BUDGET set to `budget` ("" = unset)
+def _lower_budget(fx: str, budget: str) -> str {
+    prev = os.environ.get("SIGIL_SLOT_BUDGET");
+    if budget { os.environ["SIGIL_SLOT_BUDGET"] = budget; } elif "SIGIL_SLOT_BUDGET" in os.environ { del os.environ["SIGIL_SLOT_BUDGET"]; }
+    try {
+        return _lower(_fixture(fx), fx, "1");
+    } finally {
+        if prev is None { if "SIGIL_SLOT_BUDGET" in os.environ { del os.environ["SIGIL_SLOT_BUDGET"]; } }
+        else { os.environ["SIGIL_SLOT_BUDGET"] = prev; }
+    }
+}
+
+test "SIGIL_BATCH=1 only adds the marked batched-slot blocks to an eligible program" {
+    for fx in ["review_sentiment", "field_extract"] {
+        on = _lower(_fixture(fx), fx, "1");
+        off = _lower(_fixture(fx), fx, "");
+        assert on != off, fx + ": no batched slot was emitted";
+        assert on.count("# ----- batching runtime (SIGIL_BATCH) -----") == 1, fx;
+        assert on.count("# ----- batched slot for PARALLEL ") == 1, fx;
+        assert _strip_batch_blocks(on) == off, fx + ": batching changed something outside its marked blocks";
+    }
+}
+
+test "the batched slot has id-tagged item and result objects and a typed list signature" {
+    src = _lower(_fixture("review_sentiment"), "review_sentiment", "1");
+    for ln in ["obj LabelReviewsBatchItem {", "    has id: int = -1;", "    has item: str = \"\";",
+               "obj LabelReviewsBatchResult {", "    has result: str = \"\";",
+               "def label_reviews_batch_worker(items: list[LabelReviewsBatchItem]) -> list[LabelReviewsBatchResult] by llm(max_tokens=_batch_budget(_BATCH_K.get(\"label_reviews\", 4), 2500), max_output_retries=0);",
+               "glob _BATCH_K: dict[str, int] = {};"] {
+        assert ln in src.split("\n"), ln;
+    }
+    # the per-item worker stays: K=1 and the per-item fallback use it
+    assert "def label_reviews_worker(task: str) -> str by llm(max_tokens=2500);" in src;
+    # the names are the ones the analysis recorded in batch:
+    d = _decisions(_fixture("review_sentiment"))["label_reviews"];
+    assert ("def " + d["batch_worker"] + "(items: list[" + d["item_obj"] + "]) -> list[" + d["result_obj"] + "]") in src;
+}
+
+test "the batched slot's sem keeps the node doc and the result instruction, without the ONE-worker sentence" {
+    src = _lower(_fixture("field_extract"), "field_extract", "1");
+    sem_line = [ln for ln in src.split("\n") if ln.startswith("sem extract_emails_batch_worker = ")][0];
+    doc = "From this one customer record, extract the customer's own email address. Ignore company addresses such as support, sales, billing or no-reply. Answer with the email address only, in lowercase.";
+    assert sem_line == "sem extract_emails_batch_worker = \"" + doc + " " + BATCH_SEM_RULES + "\";", sem_line;
+    assert "You are ONE parallel worker" not in sem_line;
+    for phrase in ["exactly one result per input item", "id copied unchanged", "Do not merge, split, skip, reorder or invent items",
+                   "short result of what you did and where any output landed"] {
+        assert phrase in sem_line, phrase;
+    }
+}
+
+test "the batched budget scales the per-item budget by K, with overheads and a cap" {
+    assert _batch_budget(1, 2500) == 2588;
+    assert _batch_budget(4, 2500) == 10160;
+    assert _batch_budget(6, 2500) == 15208;
+    assert _batch_budget(7, 2500) == 16384;            # 17732 capped
+    assert _batch_budget(50, 96) == 6064;
+    assert _batch_budget(8, 2500, 12000) == 12000;     # SIGIL_BATCH_MAX_TOKENS lowers the cap
+    assert _batch_budget(0, 2500) == 2588;             # K is at least 1
+    assert _batch_budget(4, 0) == 0;                   # per-item budgets off -> uncapped
+}
+
+test "SIGIL_SLOT_BUDGET moves the batched budget with the per-item one" {
+    dflt = _lower_budget("review_sentiment", "");
+    assert "max_tokens=_batch_budget(_BATCH_K.get(\"label_reviews\", 4), 2500), max_output_retries=0" in dflt;
+    n1200 = _lower_budget("review_sentiment", "1200");
+    assert "def label_reviews_worker(task: str) -> str by llm(max_tokens=1200);" in n1200;
+    assert "max_tokens=_batch_budget(_BATCH_K.get(\"label_reviews\", 4), 1200), max_output_retries=0" in n1200;
+    off = _lower_budget("review_sentiment", "0");
+    assert "def label_reviews_worker(task: str) -> str by llm;" in off;
+    assert "-> list[LabelReviewsBatchResult] by llm(max_output_retries=0);" in off, [ln for ln in off.split("\n") if "batch_worker(" in ln];
+}
+
+test "a batch: field emits nothing without SIGIL_BATCH, and nothing for an ineligible or stale decision" {
+    marked = load_agir(_fixture("review_sentiment"));
+    annotate_batch(marked);
+    assert "_batch_worker(" not in _lower(dump_agir(marked), "review_sentiment", "");
+    nd = [n for n in marked["nodes"] if n["id"] == "label_reviews"][0];
+    carries = marked["walker"]["carries"];
+    assert batch_active(nd, carries) == nd["batch"];
+    stale = dict(nd);
+    stale["batch"] = dict(nd["batch"]);
+    stale["batch"]["list_carry"] = "labels";      # not the carry the lowering fans out over
+    assert batch_active(stale, carries) is None;
+    rejected = dict(nd);
+    rejected["batch"] = {"eligible": False, "reason": "author_opt_out: x"};
+    assert batch_active(rejected, carries) is None;
 }

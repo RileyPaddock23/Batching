@@ -4,6 +4,7 @@
     jac run --no-serve bench/batching/tools/golden.jac -- --write   # (re)record, on `chris` only
     jac run --no-serve bench/batching/tools/golden.jac -- --dump D  # write each lowered module to D/
                                                                     # (for reviewing a lowering diff)
+    jac run --no-serve bench/batching/tools/golden.jac -- --dump D --batch   # same, with SIGIL_BATCH=1
 
 The batching work promises that with batching off, `transpile_ir` emits exactly
 what `chris` emits. A golden copy of every lowered module would be ~2k lines per
@@ -121,6 +122,8 @@ with entry:__main__ {
         for k in FLAG_ENV {
             if k in os.environ { saved_env[k] = str(os.environ[k]); del os.environ[k]; }
         }
+        # --batch: lower with batching ON (everything else still cleared)
+        if "--batch" in args { os.environ["SIGIL_BATCH"] = "1"; }
         for p in program_files() {
             with open(os.path.join(dump_dir, p["name"] + ".jac"), "w", encoding="utf-8") as fh {
                 fh.write(transpile_ir(read_text(p["path"]), p["name"]));

@@ -9,8 +9,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 0a | Sync `chris` with upstream sigil `main` `2a379f5` (jac 0.40.2); fix `examples/run-on-claude.sh` for the sidecar layout | merged (PR #2) |
 | 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | merged (PR #3) |
 | 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | merged (PR #4) |
-| 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | this PR |
-| 2 | Batched slot + K-scaled budget | not started |
+| 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | merged (PR #5) |
+| 2 | Batched slot + K-scaled budget | this PR |
 | 3 | Chunked lowering + unpacking | not started |
 | 4 | Validation + per-item fallback + fallback log | not started |
 | 5 | K parameter end to end, sweep, plots, report skeleton | not started |
@@ -29,7 +29,8 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
-| Batching regressions (0c + 1, on the CI line) | `jac test src/batching_tests.jac` | 15 passed |
+| Batching regressions (0c + 1 + 2, on the CI line) | `jac test src/batching_tests.jac` | 20 passed |
+| Batched-slot scenario (new, 2, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_slot.jac` | ok |
 | Batch-field gate scenario (new, 1, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac` | ok |
 | Fan-out scenario (new, 0c, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac` | ok |
 
@@ -115,6 +116,34 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - With batching off, a `batch:` field changes nothing in the lowering.
   - `SIGIL_BATCH=1` changes nothing yet; the Step 1-only test is replaced in Step 2.
 - **Docs:** `SIGIL_BATCH` is documented in `docs/reference/skill-compilation.md` ("Batching list-driven PARALLEL fan-outs (in progress)").
+
+## Step 2 as built (batched slot)
+
+- **Where.** `src/compiler/mechanical/batching.jac` (new) holds:
+  - `batch_active(n, carries)`, which returns the `batch:` field only if it is eligible and its `list_carry` is the carry the lowering resolves;
+  - `emit_batch_slot(n, b, per_item)`;
+  - `batch_state_src()` (`glob _BATCH_K: dict[str, int] = {}`);
+  - `BATCH_SEM_RULES`.
+- **Compiler side.** `compiler.jac` has, next to `_slot_budget`:
+  - `BATCH_ITEM_OVERHEAD = 24`, `BATCH_LIST_OVERHEAD = 64` and `BATCH_MAX_TOKENS = 16384`;
+  - `_batch_budget(k, per_item, cap)`;
+  - `_batch_budget_src()`, which emits the same formula as a runtime `_batch_budget(k, per_item)` that reads `SIGIL_BATCH_MAX_TOKENS`.
+- **Hook.** One flag-gated hook in the `PARALLEL` branch of `_emit_slots`, after the per-item worker: it emits the runtime once, then the slot. Everything emitted sits between `# ----- … (SIGIL_BATCH) -----` / `# ----- end … -----` markers. A test strips them and gets the flag-off module back byte-for-byte.
+- **Emitted, per eligible node `x`:**
+  - `obj XBatchItem {has id: int = -1; has item: str = "";}` and `obj XBatchResult {has id: int = -1; has result: str = "";}`, with field `sem`s;
+  - `def x_batch_worker(items: list[XBatchItem]) -> list[XBatchResult] by llm(max_tokens=_batch_budget(_BATCH_K.get("x", k), per_item), max_output_retries=0);`
+  - `sem` = node `doc` + `BATCH_SEM_RULES`.
+  - The per-item `x_worker` stays.
+- **Why K lives in a dict.** K is only known at run time (`SIGIL_BATCH_K` / "all"), and byLLM evaluates the `by llm(...)` expression on every call (twice, so it must be pure). The fan-out (Step 3) sets `_BATCH_K[x]` once before the batch phase, which mutates a dict instead of rebinding a global. It never depends on chunk length, because `llm(...)` replaces call params on the shared `llm` object.
+- **byLLM facts checked:**
+  - `BaseLLM.__call__` replaces `call_params` wholesale, so `max_output_retries=0` cannot leak into later per-item calls.
+  - `_resolve_output_attempts` reads the per-call snapshot and returns `1 + max_output_retries`. The scenario measures 1 attempt for an unparseable batched reply.
+- **Items stay typed objects; JSON string rejected (plan decision 2c).** Measured on review_sentiment (gpt-4o-mini tokenizer):
+  - per-item call: 134 message tokens, no schema;
+  - batched call of 4: 339 message tokens + 177 `response_format` schema tokens = 516, vs 536 for 4 separate calls;
+  - the object repr costs about 10 tokens per item over the raw text, and a JSON string would save only a couple.
+  - **The savings come from not repeating the ~120-token instruction per item, against a fixed ~177-token schema per batched call. So they grow with K, and K = 4 saves little.** Expect this in the sweep.
+- **Accuracy note for the sweep.** The node `doc` is reused verbatim ("Classify the sentiment of this one customer review…"), so the batched prompt says "this one" while giving K items. That is deliberate (the task must not change) and is a factor to watch in the sweep.
 
 ## Bench layout
 

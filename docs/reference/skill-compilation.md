@@ -133,8 +133,23 @@ SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `ba
 
 - **Off (the default):** the analysis does not run and no `batch:` field is read,
   so the emitted module is byte-identical to the unbatched compiler's.
-- **On:** the decision is recorded on the instruction. The batched lowering that
-  consumes it is still being built; for now the emitted module is unchanged.
+- **On:** the decision is recorded on the instruction, and every candidate gains
+  a batched slot next to its per-item worker:
+  `<node>_batch_worker(items: list[<X>BatchItem]) -> list[<X>BatchResult]`.
+  Each item and result carries an integer `id`. The slot's `sem` is the node's
+  `doc` plus the batching rules: one result per id, ids unchanged, nothing merged,
+  reordered or invented. The fan-out that calls it is still being built; for now
+  the program still runs the per-item worker.
+- **The batched slot's output budget** is the per-item budget scaled by K:
+  `min(K × (per_item + 24) + 64, cap)`. It follows `SIGIL_SLOT_BUDGET` (`0` leaves
+  both uncapped). The cap defaults to 16384 and can be changed at run time:
+
+  ```bash
+  SIGIL_BATCH_MAX_TOKENS=8000   # run time: cap one batched call's output
+  ```
+
+  A batched call runs with `max_output_retries=0`, so a reply that does not parse
+  is not retried K items at a time.
 - **Authoring the field:** `batch: {eligible: false}` opts a node out, and
   `batch: {k: 8}` sets the batch size for a candidate. `eligible: true` on a node
   the analysis rejects is overridden (`author_rejected`). Other implementations

@@ -26,6 +26,7 @@ import from .toolib { builtin, builtin_names, builtin_catalogue }
 import from .envbind { extract_manifest, preflight_src, runpy_src, exec_subprocess_tools }
 import from .pyembed { embed_py_blocks }
 import from .concurrency { annotate_batch }
+import from .batching { batch_active, batch_state_src, batch_state_end, emit_batch_slot }
 import from ...sigil_agir_yaml { load_agir }
 import from ...sigil_ais { PSEUDO_TOOLS }
 import glob as _glob;
@@ -111,6 +112,38 @@ def _slot_budget(ret: str, types: any) -> int {
 # model is called.
 def _batch_enabled() -> bool {
     return str(os.environ.get("SIGIL_BATCH", "")).strip().lower() in ["1", "true", "yes", "on"];
+}
+
+# The output budget of ONE batched slot call: K results, each bounded by the
+# per-item worker's own budget (_slot_budget("str"), so SIGIL_SLOT_BUDGET moves
+# both), plus the {"id": n, "result": ...} wrapper per item and the list/schema
+# wrapper once, capped. 0 per item means budgets are off: the batched slot is
+# uncapped too. The cap keeps a large K inside what output limits allow; a
+# chunk the cap truncates fails validation and its items fall back per-item.
+glob BATCH_ITEM_OVERHEAD: int = 24;
+glob BATCH_LIST_OVERHEAD: int = 64;
+glob BATCH_MAX_TOKENS: int = 16384;
+
+def _batch_budget(k: int, per_item: int, cap: int = BATCH_MAX_TOKENS) -> int {
+    if per_item <= 0 { return 0; }
+    return min(max(1, int(k)) * (int(per_item) + BATCH_ITEM_OVERHEAD) + BATCH_LIST_OVERHEAD, int(cap));
+}
+
+# The same formula, emitted into a batched module. K is known only at run time
+# (SIGIL_BATCH_K, or every item for "all"), so the batched slot's max_tokens is
+# a call to this, which byLLM evaluates each time the slot runs. The cap is
+# runtime-overridable with SIGIL_BATCH_MAX_TOKENS. Pure, because byLLM evaluates
+# the `by llm(...)` expression twice per call.
+def _batch_budget_src() -> list[str] {
+    return [
+        "def _batch_budget(k: int, per_item: int) -> int {",
+        "    import os;",
+        f"    cap = {BATCH_MAX_TOKENS};",
+        "    raw = str(os.environ.get(\"SIGIL_BATCH_MAX_TOKENS\", \"\")).strip();",
+        "    if raw.isdigit() and (int(raw) > 0) { cap = int(raw); }",
+        f"    return min(max(1, k) * (per_item + {BATCH_ITEM_OVERHEAD}) + {BATCH_LIST_OVERHEAD}, cap);",
+        "}"
+    ];
 }
 
 # Tool params that name a DESTINATION rather than a value — an ACT tool's write
@@ -1861,6 +1894,7 @@ def _emit_slots(ir: any) -> str {
     types = ir.get("types");
     wlk = _dict(ir.get("walker"));
     carries = _dict(wlk.get("carries"));
+    batch_rt_done = False;   # the batching runtime is emitted once, before the first batched slot
     gl_map = _guard_literals(ir, carries);
     for n in _list(ir.get("nodes")) {
         if not isinstance(n, dict) { continue; }
@@ -1888,6 +1922,20 @@ def _emit_slots(ir: any) -> str {
             wdoc = str(n.get("doc") or "").strip();
             wsem = (wdoc + " " if wdoc else "") + "You are ONE parallel worker handling a single sub-task from a larger fan-out. Do just this sub-task fully and return a short result of what you did and where any output landed.";
             out.append(f"sem {wname} = {_q(wsem)};");
+            # Batching (SIGIL_BATCH; batching.jac): the batched sibling of this
+            # worker, for a node the pre-pass marked eligible. The worker above
+            # stays: K=1 runs it, and the per-item fallback re-runs failed items
+            # through it.
+            bat = batch_active(n, carries) if _batch_enabled() else None;
+            if bat {
+                if not batch_rt_done {
+                    out.extend(batch_state_src());
+                    out.extend(_batch_budget_src());
+                    out.append(batch_state_end());
+                    batch_rt_done = True;
+                }
+                out.extend(emit_batch_slot(n, bat, _slot_budget("str", types)));
+            }
             continue;
         }
         # Emit a by-llm slot for every node the walker invokes as cognition: the

@@ -157,6 +157,7 @@ jobs:
         run: |
           jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac
           jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac
+          jac run --no-serve src/compiler/mechanical/scenarios/batch_slot.jac
 
   # What a user actually gets: install.sh, then the `sigil` launcher on PATH. The
   # job above drives src/main.jac directly, so it never touches the installer,
