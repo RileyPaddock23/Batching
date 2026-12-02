@@ -75,7 +75,7 @@ Verifier check: the kinds above disagree with the runs' recorded `correct` marks
 
 ## 4. Fallbacks (all sizes and runs)
 
-Reason columns count the item ids each fallback event names (`unknown_id` is logged only: it re-runs nothing). `items re-run`, `batched calls` and `fallback calls` are the runtime's own counters (`_BATCH_STATS`). `calls given back` is fallback calls ÷ batched calls: the share of the batched path's calls spent on fallbacks.
+Reason columns count the item ids each fallback event names (`unknown_id` is logged only: it re-runs nothing; `uniform_checked` is the one item re-run to check a chunk of identical answers that then stood, `uniform` every item of such a chunk when the check disagreed). `items re-run`, `batched calls` and `fallback calls` are the runtime's own counters (`_BATCH_STATS`). `calls given back` is fallback calls ÷ batched calls: the share of the batched path's calls spent on fallbacks.
 
 | program | K | items batched | fallback events | ill_typed | missing | parse_error | unknown_id | items re-run | re-run failed | batched calls | fallback calls | calls given back |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
