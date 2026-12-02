@@ -7,20 +7,21 @@
 >   - the two figures.
 > - **Still open:** the course's frozen program set (§3); only the two development fixtures were swept.
 > - **Step 6 (2026-12-02):** the main failure this sweep found (§8, §10.1) is addressed by a reworded batch prompt and an identical-answer check (§10). Sections 1–9 describe the Step 5b code and stay as the "before" numbers.
-> - **Step 6 live re-run (2026-12-02, §10.5–§10.7):** wrong batched items fell from 115 to 1 in 3,000, and the descriptive answers are gone. But more batched replies now put the answer under a key of their own (`label`, `sentiment`, `email`) instead of `result`. Validation catches those and re-runs them per item, so accuracy holds while the calls saved shrink, at K = all for review_sentiment to nothing. Results: `results/sweep-live-step6/` (original data) and `results/sweep-live-runs/` (sorted data).
+> - **Step 6 live re-run (2026-12-02, §10.5–§10.7):** wrong batched answers fell from 115 to 0 in 3,000, and the descriptive answers are gone; 1 item ended wrong, through a per-item re-run. But more batched replies now put the answer under a key of their own (`label`, `sentiment`, `email`) instead of `result`. Validation catches those and re-runs them per item, so accuracy holds while the calls saved shrink: at review_sentiment K = all, 4 of 5 runs at 50 items and all 5 at 20 items used more calls than K = 1. Results: `results/sweep-live-step6/` (original data) and `results/sweep-live-runs/` (sorted data).
+> - **Audit (2026-12-02):** every figure in this report was recomputed from the raw run files by two independent reviews; the corrections are folded in (the per-call overhead is 679 tokens, not 677; the Step 5b "no answer" items did carry their answers, under a key of the model's own, §10.6).
 
 ## 1. Summary
 The pass packs the independent per-item LLM calls of a list-driven `PARALLEL` into batched calls of K items. It validates every batched answer and re-runs only the failed items through the original per-item worker.
 
 On two synthetic fixtures, at 5/20/50 items with 5 runs per cell on claude-cc/haiku (1,620 live calls):
-- **Calls:** batching cut calls from 50 per run to 25–27 at K = 2, 15–18 at K = 4, 9–15 at K = 8 and 1 at K = all, fallbacks included.
+- **Calls:** at 50 items, batching cut the mean calls per run from 50 to 25–27 at K = 2, 15–18 at K = 4, 9–15 at K = 8 and 1 at K = all, fallbacks included.
 - **Prompt tokens:** at 50 items, with the fixed per-call overhead subtracted, prompt tokens changed by +1% to +11% at K = 2 and fell 21–29% at K = 4, 34–45% at K = 8 and 65–68% at K = all.
-- **Completion tokens:** they grew 3–11×.
+- **Completion tokens:** they grew 3–12× at 50 items (up to 17× at 5 items). Output costs 5× input on Haiku, so in dollars no batched setting broke even: at 50 items, on overhead-adjusted tokens at list prices, every K cost more than K = 1 (+25% / +42% at K = all, up to +333% at K = 2).
 - **Latency:** wall-clock latency did not improve (−2% to +50% at 50 items), because the per-item calls already run 16 at a time.
 
-Validation caught 151 bad items, almost all empty results, and re-ran the 150 that needed it with no failures. Accuracy held at 1.0 at K = 1 (750 items) and at K = 2–8 for sentiment. Field extraction lost up to 4 items in a few 50-item runs, plus one 5-item chunk that came back without answers.
+Validation caught 150 bad items, almost all empty results, and re-ran all 150 with no failures (one more stray result id was logged, not re-run). Accuracy held at 1.0 at K = 1 (750 items) and at K = 2–8 for sentiment. Field extraction lost up to 4 items in a few 50-item runs, plus one 5-item chunk that came back without answers.
 
-The main accuracy risk is a failure mode validation cannot see. A batched call sometimes returns a description of the work for every item ("Classified sentiment; output returned inline.") instead of the answers. This is why accuracy falls at **K = all for review_sentiment** (2 of 5 runs scored 0 at 50 items). Under the summary rule, **field_extract falls at K = 2**, on 3 wrong items in 250.
+The main accuracy risk is a failure mode validation cannot see. A batched call sometimes returns a description of the work for every item ("Classified sentiment; output returned inline.") as the items' results. (The run logs later showed that the answers were usually in those replies, under a field the model named itself, `label`, `sentiment` or `email`, which conversion drops; §10.6.) This is why accuracy falls at **K = all for review_sentiment** (2 of 5 runs scored 0 at 50 items). Under the summary rule, **field_extract falls at K = 2**, on 3 wrong items in 250.
 
 ## 2. Method
 A compiler pass in SIGIL's mechanical back-end (LOWER) that batches the independent per-item LLM calls of a list-driven `PARALLEL`.
@@ -53,12 +54,12 @@ Also found and fixed on the way (Step 0c): the existing `PARALLEL` fan-out hande
 - **Data.** 50 hand-written synthetic items per fixture, with gold answers. Sizes 5/20/50 are prefixes.
 - **Model.** `claude-cc/haiku` on Claude Max (20x plan, extra usage off) through Claude Code 2.1.333.
   - **How a call is made:** `claude -p --model haiku` with a one-turn `sigil-slot` agent persona that replaces Claude Code's default system prompt. The resolved model id is not recorded.
-  - **Fixed per-call overhead:** 677 tokens, served from cache (measured with `--calibrate`).
+  - **Fixed per-call overhead:** 679 prompt tokens, 677 of them served from cache and 2 uncached (measured with `--calibrate`). "Adjusted" numbers subtract 679 per call.
   - **Ignored settings:** the route ignores `max_tokens` and `response_format`, so the result schema reaches the model only through the prompt.
 - **Grid.** K ∈ {1 (baseline), 2, 4, 8, all} × sizes {5, 20, 50} × 5 runs per cell: 150 runs.
   - At 5 items, K = 8 and K = all are the same configuration (one chunk of 5).
 - **Concurrency.** Per-item siblings and batched chunks both run on jac's thread pool of 16 (12 CPUs).
-- **Machine and date.** 12 CPUs; jac 0.40.2; Python 3.14; plots with the system python3 and matplotlib 3.10.7. Run on 2026-12-01, 22:50–23:19 EST.
+- **Machine and date.** 12 CPUs; jac 0.40.2; Python 3.14; plots with the system python3 and matplotlib 3.10.7. Run on 2026-12-01, 22:51–23:19 EST.
 - **Command.** `jac run --no-serve bench/batching/tools/sweep.jac -- --live --calibrate --max-calls 1471 --out bench/batching/results/sweep-live`. The first 2 cells ran first as a check, and the sweep resumed from them; see `SPENDING.md`.
 
 ## 4. Metrics
@@ -67,7 +68,7 @@ Also found and fixed on the way (Step 0c): the existing `PARALLEL` fan-out hande
 | model calls | calls recorded per run (live: `sigil_observe`, one record per attempt; dry: mock count) |
 | latency | wall clock of the program's `run()` |
 | prompt / completion tokens | sums over the run's calls (live: provider-reported; dry: estimates over the messages **and** the `response_format` schema) |
-| prompt tokens, adjusted | prompt tokens − calls × the calibrated per-call overhead (claude-cc only; 677 tokens in this sweep) |
+| prompt tokens, adjusted | prompt tokens − calls × the calibrated per-call overhead (claude-cc only; 679 tokens in this sweep) |
 | accuracy (pass rate) | share of items whose output matches gold under the fixture's verifier. Sentiment: the first label word in the output. Email: the first email address in the output, lowercased. Programs without gold are scored against the K = 1 output of the same run (normalized equality, `sweep.jac` `norm`) |
 | fallback rate | items re-run per-item ÷ items batched |
 | items re-run | items that failed validation and went through the per-item worker |
@@ -93,7 +94,7 @@ At 50 items (means over 5 runs; Δ against K = 1):
 | | 8 | 15.0 | −63% | −34% | 5.2 | −55% | +3% | +30% | 1.000 |
 | | all | 1.0 | −92% | −68% | 4.0 | −86% | −39% | +11% | 0.600 |
 
-"Raw" includes the 677-token per-call overhead, which is what this route actually consumes. "Adjusted" removes it, which is closer to what the program itself sends.
+"Raw" includes the 679-token per-call overhead, which is what this route actually consumes. "Adjusted" removes it, which is closer to what the program itself sends.
 
 ### 5.1 Calls
 - **Without fallbacks**, calls follow ceil(N/K) exactly, as in the dry sweep. Fallbacks add one call per re-run item: at 50 items, field_extract K = 8 averaged 8.6 calls against 7 planned, and review_sentiment K = 8 averaged 15.0 against 7.
@@ -101,18 +102,18 @@ At 50 items (means over 5 runs; Δ against K = 1):
 
 ### 5.2 Tokens
 - **Prompt.**
-  - **Raw:** each saved call saves its 677-token overhead, so raw prompt tokens fall at every K > 1: −35% to −39% at K = 2, about −91% at K = all.
-  - **Adjusted:** without that overhead, K = 2 is break-even or slightly worse (+1% / +11%). Each batched call repeats the node's `doc` plus the longer batching rules, and two items can't amortize them. Savings start at K = 4 and reach −65% to −68% at K = all.
+  - **Raw:** each saved call saves its 679-token overhead, so raw prompt tokens fall at every K > 1 and every size. At 50 items: −35% to −39% at K = 2, −91% / −92% at K = all.
+  - **Adjusted:** without that overhead, K = 2 is break-even or slightly worse (+1% / +11%). Each batched call repeats the node's `doc` plus the longer batching rules, and two items can't amortize them. At 20 and 50 items, savings start at K = 4 and reach −65% to −68% at K = all (at 5 items, review_sentiment's K = 4 is still +7%).
   - **Against the dry estimates** (+54% to +70% at K = 2): the dry sweep counted the ~177-token `response_format` schema on every batched call. claude-cc does not send that schema, so the live batched calls are cheaper. On an API that enforces structured output, the dry estimates are the better guide.
-- **Completion** grows at every K > 1: at 50 items, ×11 at K = 2, falling to ×3–4 at K = all.
-  - A per-item call writes about 14–19 tokens. A batched call at K = 2 writes about 425 tokens for two items, far more than two `{id, result}` entries of a few dozen tokens each.
-  - Assuming a fixed cost per batched call plus a cost per item, the 50-item field_extract numbers give roughly **300 tokens per batched call plus 50 per item**. The 50 per item fits the wrapper plus the longer "wordy" answers (§5.4).
-  - Where the fixed ~300 comes from is **not verified**: raw replies are not recorded. A likely source is the model's own reasoning, which the provider counts as output.
-- **Net, adjusted:** total tokens break even around K = 8 (−2% / +3%), and batching clearly saves only at K = all (−39% / −41%). Below that, the extra completion tokens outweigh the prompt savings. Output is priced 5× input on Haiku, so in dollars the break-even moves to an even larger K.
+- **Completion** grows at every K > 1: at 50 items, ×11–12 at K = 2, falling to ×3–4 at K = all.
+  - A per-item call writes about 14–19 tokens. A batched call at K = 2 writes about 310–425 tokens for two items (review_sentiment / field_extract), far more than two `{id, result}` entries of a few dozen tokens each.
+  - Assuming a fixed cost per batched call plus a cost per item, the 50-item field_extract calls give roughly **330 tokens per batched call plus 50 per item** (least squares over its 230 batched calls: 331 + 52.6 per item). The 50 per item fits the wrapper plus the longer "wordy" answers (§5.4).
+  - Where the fixed ~330 comes from is **not verified**. The run logs keep the first 600 characters of each reply (found after this section was written; §10.6): batched replies average 0.77 characters per completion token, where JSON text is usually 3–4, so most counted output is not in the reply text. A likely source is the model's own reasoning, which the provider counts as output.
+- **Net, adjusted:** total tokens break even around K = 8 (−2% / +3%), and batching clearly saves only at K = all (−39% / −41%). Below that, the extra completion tokens outweigh the prompt savings. Output is priced 5× input on Haiku, so in dollars no tested K breaks even: at list prices on adjusted tokens, every batched setting at 50 items costs more than K = 1, from +25% / +42% at K = all to +325% / +333% at K = 2.
 
 ### 5.3 Latency
 Batching does not make these programs faster.
-- **Why K = 1 is already fast:** the per-item calls run in parallel 16 at a time, each about 2 s. So K = 1 takes about 2–3 s at 5 items and 9 s at 50 items.
+- **Why K = 1 is already fast:** the per-item calls run in parallel 16 at a time, each about 2–2.7 s. So K = 1 takes about 2–3 s at 5 items and 9 s at 50 items.
 - **Why batched calls are slow:** they take longer each, because they generate many more output tokens.
 - **At 5 items,** batching is 2–3× slower: +102% to +192%.
 - **At 50 items,** it ranges from −2% to +50%. K = all comes close to K = 1 (+11% / +12%), because one long call replaces about four waves of short ones.
@@ -125,8 +126,8 @@ Batching does not make these programs faster.
   - review_sentiment: 1.0 at K = 2–8, 0.733 at K = all.
 
 Item kinds (`analysis.md` §3) separate the causes:
-- **`no_answer`: the batched call describes the work instead of giving the answer.** 108 of the 115 wrong items are this kind.
-  - In 3 chunks every item came back this way, with one shared string: two review_sentiment K = all chunks of 50 ("Classified sentiment; no output file written.", "Classified sentiment; output returned inline.") and one field_extract chunk of 5 ("Extracted customer email; returned inline in schema_object_wrapper.").
+- **`no_answer`: the item's `result` holds a description of the work instead of the answer.** 108 of the 115 wrong items are this kind. (Where the reply is visible in the run logs, the answer was there under a key of the model's own, which conversion drops; §10.6.)
+  - In 3 chunks every item came back this way: two review_sentiment K = all chunks of 50, each with one shared string ("Classified sentiment; no output file written.", "Classified sentiment; output returned inline."), and one field_extract chunk of 5 with four different wordings (for example "Extracted customer email; returned inline in schema_object_wrapper.").
   - The 3 field_extract `wrong_answer` items are the same failure. Each names only the company address it says it ignored, never the customer's address.
 - **`answer_not_first`: the answer is present, but the verifier reads a different email first** ("…ignoring refunds@shopwell.com: emma.johansson@spray.se"). There are 4 such items, all field_extract at K = 2 and K = 8. Counting them as correct raises field_extract to 0.995 at K = 2 and 0.987 at K = 8.
 - **`wordy`: correct, but wrapped in a description.** None at K = 1; 28%–65% of items at K > 1. This is the same tendency as `no_answer`, at a stage where the answer survives.
@@ -146,10 +147,10 @@ From `analysis.md` §4, over all sizes and runs (375 items per program and K):
 | | all | 3 | `ill_typed` 45 | 45 | 0 | 300% |
 
 - **Rates:** the fallback rate is 0–3% of items for field_extract and 3–12% for review_sentiment.
-- **Reasons:** 145 of the 151 ids are `ill_typed`, mostly whole chunks whose results came back empty. No `call_error`, `duplicate` or `truncated` occurred (claude-cc doesn't enforce `max_tokens`, so truncation can't occur on this route).
-- **Every re-run produced a correct answer.** In every run with fallbacks, accuracy is 1.0.
-- **Fallbacks give back part of the call savings, never all of it.** The worst case, review_sentiment at K = all, spent 45 fallback calls on top of 15 batched calls: 60 calls for 375 items, against 375 at K = 1.
-- **Cause of the empty results: not verified.** Raw replies are not recorded. One explanation fits the design: claude-cc ignores `response_format`, so if the model names the result field differently, conversion fills the default `result: ""`. That would be the defaults-on-every-field rule doing its job: one bad field fails the item, not the chunk.
+- **Reasons:** 145 of the 151 ids named in fallback events are `ill_typed`, all of them in whole chunks whose results came back empty. (The 151 include one `unknown_id`, which is logged and re-runs nothing; 150 items were re-run.) No `call_error`, `duplicate` or `truncated` occurred (claude-cc doesn't enforce `max_tokens`, so truncation can't occur on this route).
+- **Every re-run produced a correct answer.** 22 of the 23 runs with fallbacks scored 1.0; the other (field_extract, 50 items, K = 4, run 4: 0.92) lost 4 items in a different chunk, which validation did not flag.
+- **Summed per program and K, fallbacks give back part of the call savings, never all of it.** The worst case, review_sentiment at K = all, spent 45 fallback calls on top of 15 batched calls: 60 calls for 375 items, against 375 at K = 1. Single small runs can lose all of it: 5 review_sentiment runs at 5 or 20 items used as many calls as K = 1 or more (for example 21 calls for 20 items at K = all).
+- **Cause of the empty results: verified later from the run logs** (§10.6, NOTES Finding 9). All 25 whole-chunk `ill_typed` events were replies that put the answer under a key of their own (`sentiment`, `label`, `email`) with no `result` field. claude-cc ignores `response_format`, so nothing enforces the field name; conversion fills the default `result: ""`, the defaults-on-every-field rule doing its job: one bad field fails the item, not the chunk.
 
 ## 7. Where accuracy starts to fall
 **Rule** (`summarize.jac`): per (program, size), the first K whose mean pass rate over runs is below the lowest K = 1 run. Every K = 1 run here scored 1.0, so any wrong item at K > 1 counts.
@@ -160,20 +161,21 @@ From `analysis.md` §4, over all sizes and runs (375 items per program and K):
 | review_sentiment | — | — | K = all (2 of 5 runs scored 0) | **K = all** |
 
 **How to read it:**
+- **The 5-item K = 8 verdict is one run's blank chunk.** At 5 items K = 8 and K = all are the same configuration, and K = all scored 1.0 in all 5 runs, so this is not an effect of K = 8.
 - **The field_extract verdict rests on very few items.** At 50 items, K = 2–8 lose 3–4 items in 250 per cell, and 4 of those 10 are `answer_not_first`. That is a few items per cell, against a baseline with no variance at all.
 - **review_sentiment is a clear effect:** a whole 50-item chunk without answers, in 2 of 5 runs.
 - **Both programs fail the same way:** blank or descriptive answers, not wrong labels or wrong emails. That points at the prompt (§8), not at K as such.
 
 ## 8. Discussion and threats to validity
 - **Validation is structural.** It checks ids and that each result is non-empty. It cannot tell an answer from a description of the work.
-  - The likely cause is the batch `sem` (`BATCH_SEM_RULES`). It keeps the per-item worker's instruction to "give a short result of what you did and where any output landed", and a batched call sometimes takes that literally, for every item in the chunk.
-  - The per-item worker carries the same sentence and never did this (0 of 750 items). The `wordy` share also rises with K.
+  - The likely cause is the batch `sem` (`BATCH_SEM_RULES`). It keeps the per-item worker's instruction to "give a short result of what you did and where any output landed", and a batched call sometimes takes that literally, for every item in the chunk. The run logs (§10.6) add the other half: such replies put the answer under a key of the model's own and the report in `result`.
+  - The per-item worker carries the same sentence and never did this (0 of 750 items). The `wordy` share also rises with K for review_sentiment (28% at K = 2 to 53% at K = all); field_extract stays between 46% and 65% with no trend.
   - **Possible follow-ups** ((a) and (b) are done in Step 6, §10; each needs another live run to measure):
     - **(a)** Reword the batch `sem` to ask for each sub-task's own answer. The batched slot is new code, so this cannot change flag-off output.
     - **(b)** Flag a chunk whose K ≥ 3 results are all one identical string for per-item fallback. This would have caught the two 50-item blank chunks (100 of the 108 `no_answer` items), but not the 5-item one, whose reports were worded differently per item. (An earlier version of this line said "all three"; that was wrong.) It would also re-run a legitimately uniform chunk (eight "positive" reviews), so it needs a guard.
     - **(c)** Let a program give an answer check that the validator runs. The compiler does not know an answer's shape in general.
 - **claude-cc is not a plain API.**
-  - A fixed 677-token overhead per call makes batching look better in raw tokens; both raw and adjusted numbers are given.
+  - A fixed 679-token overhead per call makes batching look better in raw tokens; both raw and adjusted numbers are given.
   - `max_tokens` and `response_format` are ignored, so budget scaling, truncation and schema cost are not measured, and the result format depends on the prompt alone.
   - The `haiku` alias's resolved model id is not recorded.
   - Completion counts likely include reasoning tokens; not verified.
@@ -210,14 +212,15 @@ When the sweep runs from inside a Claude Code session, unset Claude Code's sessi
 ## 10. Step 6: answers, not reports of the work
 
 ### 10.1 The issue the Step 5b sweep found
-- **What happened.** A batched call sometimes answered with a report of the work instead of the answer:
+- **What happened.** A batched call sometimes returned a report of the work as the items' results:
   - `"Classified sentiment; output returned inline."` for all 50 reviews of a K = all chunk (review_sentiment, 50 items, run 4), and `"Classified sentiment; no output file written."` for all 50 in run 1;
   - `"Extracted customer email; returned inline in schema_object_wrapper."` and three other wordings across one 5-item chunk (field_extract, 5 items, K = 8);
   - single items such as `"Extracted the customer's email from the record. Output returned inline."` at K = 2 and K = 4.
-- **How much.** 115 of the 3,000 batched items were wrong. 108 were `no_answer` (a report with no answer in it); the other 7 were reports that happened to contain an address (3 picked up the company's, 4 the customer's behind a distractor). 100 of the 108 are the two blank 50-item chunks.
-- **The milder form is common.** At K > 1, 28–65% of the batched answers (per program and K) wrap the answer in a report (`wordy`: "Extracted … : emma.johansson@spray.se"). They score correct, but they are part of why completion tokens rose 3–11× (§5.2). One call per item gave a bare answer 750 times out of 750.
+- **How much.** 115 of the 3,000 batched items were wrong. 108 were `no_answer` (a report, with no answer, in the `result` field); the other 7 were reports that happened to contain an address (3 picked up the company's, 4 the customer's behind a distractor). 100 of the 108 are the two blank 50-item chunks.
+- **The milder form is common.** At K > 1, 28–65% of the batched answers (per program and K) wrap the answer in a report (`wordy`: "Extracted … : emma.johansson@spray.se"). They score correct, but they are part of why completion tokens rose 3–12× at 50 items (§5.2). One call per item gave a bare answer 750 times out of 750.
 - **Why validation passes it.** The checks are structural (§2, §6): each id once, a non-empty string. A report is a non-empty string with the right id. So the fallback never ran for these items, and every one stayed wrong.
 - **Why it matters for the verdicts.** These items, not wrong labels or wrong emails, are what §7's fall points rest on: review_sentiment "falls" at K = all only because of the two blank chunks.
+- **Found later (§10.6):** the answers were usually not missing. These replies put the correct answer under a key of the model's own (`label`, `sentiment`, `email`) and the report in the declared `result` field; conversion keeps `result` and drops the unknown key. This section and §10.2 describe the problem as it was understood when Step 6 was planned.
 
 ### 10.2 Why Step 6 was taken
 - **It is the one accuracy failure the design does not already repair.** Empty, missing, duplicated or unparseable answers all go to the per-item fallback, and all 150 re-runs in the sweep succeeded. A report-instead-of-answer does not.
@@ -242,7 +245,7 @@ When the sweep runs from inside a Claude Code session, unset Claude Code's sessi
 - `src/batching_tests.jac` (25 passed): the batch prompt has the answer instruction and not the report sentence; the per-item prompt still has it; the fan-out runs validate → check → fallback → merge in order.
 - `scenarios/batch_fallback.jac`: 5 new cases (canned replies at the default minimum, at 2 and with the check off; canned replies plus a missing result; correct identical answers). Each checks outputs, calls per slot, log records and `_BATCH_STATS`.
 - Batching off is still byte-identical (`golden.jac`, 13 programs); the CI suites pass (478 + 236).
-- **New test data** `fixtures/data-runs/review_sentiment.json`: the same 50 reviews sorted by label. The original order never puts one label in 3 or more items of a chunk, so it cannot show the check's cost on correct identical answers. Dry sweep (`results/sweep-dry-runs/`, KeyedMock, so pass rate is 1.0 by construction), calls per run:
+- **New test data** `fixtures/data-runs/review_sentiment.json`: the same 50 reviews sorted by label. In the original order no label repeats on neighbouring items, so no chunk of 3 or more items is all one label, and the data cannot show the check's cost on correct identical answers. Dry sweep (`results/sweep-dry-runs/`, KeyedMock, so pass rate is 1.0 by construction), calls per run:
 
   | items | K = 2 | K = 4 | K = 8 | K = all |
   |---|---|---|---|---|
@@ -259,12 +262,14 @@ Run on 2026-12-02 on claude-cc/haiku, the same setup as Step 5b (5 runs per cell
 
 | | Step 5b | Step 6 |
 |---|---|---|
-| wrong items | 115 (108 `no_answer`, 3 `wrong_answer`, 4 `answer_not_first`) | **1** (`wrong_answer`: "negative" for a neutral review, K = 2) |
+| wrong batched answers | 115 (108 `no_answer`, 3 `wrong_answer`, 4 `answer_not_first`) | **0** |
+| wrong items in the final output | 115 | **1**, from a per-item re-run (below) |
 | answers wrapped in a report (`wordy`, scored correct) | 1,446 (48%) | **0** |
 | batched runs below 1.0 | 7 of 120, three of them at 0.0 | 1 of 120 (0.98) |
 | where accuracy "falls" (§7 rule) | field_extract K = 2, review_sentiment K = all | field_extract never; review_sentiment K = 2 (that one item) |
 
-Every batched answer is now a bare answer. Fix 1 did what it was for.
+- **Every batched answer is now a bare answer, and none was wrong.** Fix 1 did what it was for.
+- **The one wrong item** (review_sentiment, 50 items, K = 2, run 1, item 35, gold neutral): the batched reply was `{"id": 34, "label": "negative"}, {"id": 35, "label": "neutral"}`, correct but under `label` (Finding 11). Validation rejected the chunk, and the per-item re-run answered "negative". K = 1 answered "neutral" in all 10 runs of both sweeps, so this is the per-item worker's own variance, reached through a fallback.
 
 **Calls per run at 50 items (mean of 5 runs; K = 1 is 50):**
 
@@ -273,32 +278,35 @@ Every batched answer is now a bare answer. Fix 1 did what it was for.
 | field_extract, Step 5b → Step 6 | 25.0 → 26.2 | 14.6 → 17.8 | 8.6 → 9.0 | 1.0 → 1.0 |
 | review_sentiment, Step 5b → Step 6 | 27.0 → 30.6 | 17.8 → 25.0 | 15.0 → 29.4 | 1.0 → **41.0** |
 
-- **Fallbacks:** 692 items were re-run per item (Step 5b: 150), all successfully. 664 of them were `ill_typed` (93 chunks), 28 `parse_error` (9 chunks).
-- **Completion tokens** fell 24% in total (351,562 → 267,950) and 27% per batched call (469 → 342), because the reports are gone. Prompt tokens rose 30%, because every fallback call carries the per-call overhead.
+- The 41.0 is a mean: four runs took 51 calls (the batched call, rejected, then all 50 items again) and one took 1. At 20 items all five K = all runs took 21 calls, against 20 at K = 1. Over all sizes, review_sentiment at K = all used 330 calls for 375 items.
+- **Fallbacks:** 692 items were re-run per item (Step 5b: 150), all without error; 691 gave the gold answer, the other is the wrong item above. 664 were `ill_typed` (93 chunks), 28 `parse_error` (9 chunks).
+- **Completion tokens** fell 24% in total (351,562 → 267,950) and 27% per batched call (469 → 342), because the reports are gone. Prompt tokens rose 30%, almost all from the 542 extra per-item fallback calls (about 850 prompt tokens each, overhead included).
 - **Latency** at 50 items: field_extract now beats K = 1 at every batched K (5.6–9.3 s against 10.4 s); review_sentiment at K = all is slower than K = 1 (15.9 s against 9.9 s), the fallback phase running after the batch phase.
 
 **The identical-answer check (Fix 2):**
-- **Original data:** never fired. No chunk came back canned, so there was nothing to catch, and no false alarm either.
-- **Sorted data:** it checked 74 chunks of correct identical answers, one extra call each. Every check agreed, so no chunk was re-run as a whole. That is the check's cost on data where identical answers are right: 74 calls across 1,500 batched items. One item was wrong on this data (K = 4, 5 items: "neutral" for a positive review); its chunk was not uniform, so the check could not see it.
+- **Original data:** never fired. No chunk came back canned, and no chunk of this data is genuinely uniform, so neither a catch nor a false alarm was possible. Its ability to catch canned chunks is shown only by the mock scenarios (§10.4).
+- **Sorted data:** it checked 74 chunks of correct identical answers, one extra call each. Every check agreed, so no chunk was re-run as a whole. The data has 115 genuinely uniform chunks over the 5 runs; the other 41 were not checked because they failed validation first (39 `ill_typed`, 1 `parse_error`) or came back not uniform (1). With Finding 11 fixed, the check would cost close to 115 calls across these 1,500 batched items.
+- One item was wrong on this data (K = 4, 5 items: "neutral" for a positive review), from the batched call; its chunk's answers were positive, positive, neutral, positive, not uniform, so the check could not see it.
 
-### 10.6 What the raw replies show (Findings 9 and 11)
-`tools/raw_replies_py.py` reads each run's call log (`obs.jsonl` in the local run cache: the first 600 characters of every reply) and classifies each batched reply by the keys of its first item. The Step 5b logs were still in the cache, so this covers both sweeps without new calls.
+### 10.6 What the raw replies show (Findings 8, 9 and 11)
+`tools/raw_replies_py.py` reads each run's call log (`obs.jsonl` in the local run cache: the first 600 characters of every reply) and classifies each batched reply by the keys of its first item (a reply wrapped in a ```` ```json ```` fence is read inside the fence). The Step 5b logs were still in the cache, so this covers both sweeps without new calls. Its count of batched replies matches the runtime's `_BATCH_STATS` in every run.
 
-| shape of a batched reply | Step 5b (719 replies) | Step 6 (712 replies) |
+| shape of a batched reply | Step 5b (720 replies) | Step 6 (720 replies) |
 |---|---|---|
-| declared: `{"id", "result"}` | 563 | 619 |
+| declared: `{"id", "result"}` | 564 | 627 |
 | `result` plus keys of its own (`label`, `sentiment`, `email`, `note`, `output`, `landed`, `output_location`, ...) | 131 | **0** |
-| no `result`: the answer under another key only (`{"id": 0, "label": "positive"}`) | 25 | **93** |
+| no `result`: the answer under another key (`{"id": 0, "label": "positive"}`; in Step 5b, 8 of the 25 also carried a report key) | 25 | **93** |
 
-- **Finding 9 is confirmed.** Every whole-chunk `ill_typed` event in both sweeps is a reply of the third shape. The answer is there, under `label`, `sentiment` or `email`; conversion fills the missing `result` with its default `""`, and validation rejects the chunk, as designed.
-- **The removed sentence explains the middle row.** Step 5b replies added fields named `landed`, `landed_in`, `output_landed` and `output_location`, with values like "inline in this response": the model answering "where any output landed". Others kept a report in `result` and put the answer under `label` or `sentiment`.
-- **Finding 11 (new): Fix 1 traded silent errors for visible, repaired ones.** With no report to write, a reply that would have been `{"id", "label", "result": <report>}` (which passed validation and was often scored wrong or `wordy`) became `{"id", "label"}`, which fails validation and is re-run. That is why accuracy rose and the calls saved fell. At review_sentiment K = all, 12 of 15 replies had no `result`.
-- **Parse errors are code fences.** The 9 `parse_error` chunks were correct JSON wrapped in ```` ```json ```` fences, which the converter does not strip (with `max_output_retries=0` there is no second try).
-- **Completion tokens are not the visible text.** Replies average 0.56–0.89 characters per completion token, where English JSON is usually 3–4. Most of what claude-cc counts as output is not in the reply text (Finding 10); hidden reasoning is the likely cause, still not verified.
+- **Finding 9 is confirmed.** Every whole-chunk `ill_typed` event in both sweeps (and the 87 on the sorted data) is a reply of the third shape. The answer is there, under `label`, `sentiment` or `email`, and every readable one is correct; conversion fills the missing `result` with its default `""`, and validation rejects the chunk, as designed.
+- **The Step 5b `no_answer` items were the second shape** (Finding 8, revised). The two blank 50-item chunks and the blank 5-item chunk were `{"id": 0, "label": "positive", "result": "Classified sentiment; no output file written."}`, the same with `sentiment`, and `{"id": 0, "email": "dana.whitfield@northwind.io", "result": "Extracted customer email; …"}`. Of the 108 `no_answer` items, 22 fall inside the 600-character window: 21 carry the correct answer under the model's own key, and 1 is cut off; the other 86 are beyond the window. 2 of the 3 `wrong_answer` items also had the correct email under `email`. Conversion keeps the declared `result` and drops the unknown key, so the report became the answer.
+- **The removed sentence fits the second row.** Of its 131 replies, 82 put the answer under `label`/`sentiment`/`email` and a report in `result`; 42 kept the answer in `result` and added a report under `output`, `note`, `summary`, `action` or `details`; 7 added fields named `landed`, `landed_in`, `output_landed` or `output_location`, with values like "inline in this response", which reads as the model answering "where any output landed". This is inferred from two samples: Fix 1 changed three wordings at once, and they were not tested separately.
+- **Finding 11 (new): one habit, two outcomes.** The model often names the answer field itself, and claude-cc does not enforce the schema. In Step 5b, `result` usually got a report, which passed validation and was scored `wordy` or wrong. In Step 6, with no report asked for, such replies dropped `result`, which fails validation and is re-run. That is the likely reason accuracy rose while the calls saved fell. At review_sentiment K = all, 12 of 15 replies had no `result`.
+- **Parse errors.** Of the 9 `parse_error` chunks, 8 were correct JSON wrapped in ```` ```json ```` fences, which the converter does not strip (with `max_output_retries=0` there is no second try), and 1 used the wrapper key `results` instead of `schema_object_wrapper`, which byLLM does not unwrap.
+- **Completion tokens are not the visible text.** Replies average 0.53–0.88 characters per completion token across the three sweeps, where typical tokenizers give roughly 3–4 on English and JSON text. Most of what claude-cc counts as output is not in the reply text (Finding 10); hidden reasoning is the likely cause, still not verified.
 
 ### 10.7 What would fix the remaining cost (not done)
-Both remaining failure modes are now known exactly, and neither loses accuracy; they cost calls.
-- **(a) Name the field in the prompt** (prompt-only, like Fix 1): "put each item's answer in its `result` field and use no other key". Expected to move most of the 93 no-`result` replies back to the declared shape.
-- **(b) Accept a fenced reply:** when a batched reply fails to parse, strip a ```` ```json ```` fence from the raw text and parse it again before failing the chunk. Mechanical; would have saved the 28 `parse_error` re-runs.
-- **(c) Accept the answer under another key:** a larger change, because a reply that converts (with `result` defaulted) no longer carries its raw text; it needs the batched slot to return the raw reply and the runtime to parse it.
+The remaining failures are known from the logs. They cost calls; accuracy lost one item, through a per-item re-run.
+- **(a) Name the field in the prompt** (prompt-only, like Fix 1): "put each item's answer in its `result` field and use no other key". This targets the habit behind Findings 8, 9 and 11, and would be expected to move most of the 93 no-`result` replies back to the declared shape.
+- **(b) Accept a fenced reply:** when a batched reply fails to parse, strip a ```` ```json ```` fence from the raw text and parse it again before failing the chunk. Mechanical; would have saved 24 of the 28 `parse_error` re-runs (the other chunk used a different wrapper key).
+- **(c) Accept the answer under another key:** a larger change, because a reply that converts (with `result` defaulted) no longer carries its raw text; it needs the batched slot to return the raw reply and the runtime to parse it. It would also have recovered Step 5b's `no_answer` items.
 - Each needs another live run to measure; (a) and (b) together are small.

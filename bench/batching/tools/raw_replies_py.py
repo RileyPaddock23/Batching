@@ -19,8 +19,10 @@ For every batched run of the sweep this reads its calls and reports:
   2. for each whole-chunk ill_typed event, the keys its chunk's reply used;
   3. reply size against completion tokens, for batched and per-item calls.
 
-A call counts as batched when its reply text opens a JSON value (`{` or `[`):
-the per-item worker returns a bare string. The chunk a reply answers is found
+A call counts as batched when its reply text opens a JSON value (`{` or `[`),
+after an optional ```` ```json ```` fence line: the per-item worker returns a bare
+string. (Fenced replies fail to convert, as parse_error, but they are batched
+replies and are classified like the others.) The chunk a reply answers is found
 from the first item id in it (ids are global item indices), which is enough to
 tie a reply to its chunk's fallback events.
 
@@ -54,6 +56,14 @@ def reply_key(text):
     ks = [k for k in KEY.findall(m.group(0)) if k != "id"]
     rest = sorted(set(k for k in ks if k != "result"))
     return int(m.group(1)), "+".join(["id"] + (["result"] if "result" in ks else []) + rest)
+
+
+def unfence(text):
+    """The reply text without a leading ``` / ```json fence line."""
+    t = text.lstrip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else ""
+    return t
 
 
 def load_workdirs(sweep_dir, cache):
@@ -115,7 +125,8 @@ def main(argv):
         n_batched = 0
         for r in obs:
             text = str(r.get("content") or "")
-            kind = "batched" if text.lstrip()[:1] in ("{", "[") else "per-item"
+            body = unfence(text)
+            kind = "batched" if body[:1] in ("{", "[") else "per-item"
             s = size[kind]
             s[0] += 1
             s[1] += int(r.get("content_len") or len(text))
@@ -123,7 +134,7 @@ def main(argv):
             if kind != "batched":
                 continue
             n_batched += 1
-            fid, key = reply_key(text)
+            fid, key = reply_key(body)
             keys[(prog, k)][key] += 1
             if key not in examples and key != "id+result":
                 examples[key] = (base, text[:200])

@@ -1,6 +1,6 @@
 # Raw batched replies: sweep-live-step6
 
-From each run's `obs.jsonl` (first 600 characters of every reply) in the local cache `~/.cache/sigil-batching/runs`. 150 runs found. Batched calls whose count differs from the run's own `_BATCH_STATS`: 7.
+From each run's `obs.jsonl` (first 600 characters of every reply) in the local cache `~/.cache/sigil-batching/runs`. 150 runs found. Batched calls whose count differs from the run's own `_BATCH_STATS`: 0.
 
 ## 1. The shape of each batched reply's first item
 
@@ -10,13 +10,13 @@ From each run's `obs.jsonl` (first 600 characters of every reply) in the local c
 
 | program | K | batched replies | declared | `result` + extra keys | no `result` | extra keys seen |
 |---|---|---|---|---|---|---|
-| field_extract | 2 | 187 | 184 | 0 | 3 | `email` 3 |
+| field_extract | 2 | 190 | 187 | 0 | 3 | `email` 3 |
 | field_extract | 4 | 100 | 94 | 0 | 6 | `email` 6 |
-| field_extract | 8 | 54 | 52 | 0 | 2 | `email` 2 |
+| field_extract | 8 | 55 | 53 | 0 | 2 | `email` 2 |
 | field_extract | all | 15 | 15 | 0 | 0 | – |
-| review_sentiment | 2 | 187 | 166 | 0 | 21 | `sentiment` 11, `label` 10 |
+| review_sentiment | 2 | 190 | 169 | 0 | 21 | `sentiment` 11, `label` 10 |
 | review_sentiment | 4 | 100 | 72 | 0 | 28 | `sentiment` 17, `label` 11 |
-| review_sentiment | 8 | 54 | 33 | 0 | 21 | `sentiment` 17, `label` 4 |
+| review_sentiment | 8 | 55 | 34 | 0 | 21 | `sentiment` 17, `label` 4 |
 | review_sentiment | all | 15 | 3 | 0 | 12 | `label` 7, `sentiment` 5 |
 
 One example per shape (first 200 characters):
@@ -41,5 +41,5 @@ One example per shape (first 200 characters):
 
 | calls | count | reply characters | completion tokens | characters per completion token |
 |---|---|---|---|---|
-| per-item | 1450 | 18182 | 24434 | 0.74 |
-| batched | 712 | 135657 | 243516 | 0.56 |
+| per-item | 1442 | 16945 | 22064 | 0.77 |
+| batched | 720 | 136894 | 245886 | 0.56 |

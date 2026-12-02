@@ -3,7 +3,7 @@
   "input": "records",
   "task": "Extract the customer's email address from every record.",
   "verify": {"kind": "regex", "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "lower": true},
-  "note": "Hand-written synthetic records. Sizes 5/20/50 are the first N items. About half carry a company address (support@, billing@, noreply@...) as a distractor; some customer addresses are written in mixed case and the gold is lowercase.",
+  "note": "Hand-written synthetic records. Sizes 5/20/50 are the first N items. 19 of the 50 carry a company address (support@, billing@, noreply@...) as a distractor; some customer addresses are written in mixed case and the gold is lowercase.",
   "items": [
     "[c01] Order #4471 for Dana Whitfield shipped Tuesday. Customer contact: dana.whitfield@northwind.io. Questions? Write to support@shopwell.com.",
     "[c02] Marcus Ito (marcus.ito88@mailbox.org) asked to change the delivery address to Leeds.",

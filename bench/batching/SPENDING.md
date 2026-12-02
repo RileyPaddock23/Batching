@@ -2,7 +2,7 @@
 
 Every live model call made for this project, one row per approved run. Dry runs (KeyedMock) and tests (MockLLM) make no model calls and are not listed.
 
-Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row says otherwise. Extra usage is off on the account, so a run past the plan's limits fails instead of costing extra. Tokens are as recorded by `sigil_observe`; on claude-cc they include a fixed cached per-call overhead, measured at 677 tokens (see NOTES Finding 4). "API-equivalent" is what the same tokens would cost on the Claude API at list prices. It is a size proxy only: Max usage is not billed per token.
+Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row says otherwise. Extra usage is off on the account, so a run past the plan's limits fails instead of costing extra. Tokens are as recorded by `sigil_observe`; on claude-cc they include a fixed per-call overhead, measured at 679 tokens, 677 of them cached (see NOTES Finding 4). "API-equivalent" is what the same tokens would cost on the Claude API at list prices. It is a size proxy only: Max usage is not billed per token.
 
 | Date | Model | Command | Calls | Prompt tok | Completion tok | Cost |
 |---|---|---|---|---|---|---|
@@ -12,13 +12,13 @@ Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row sa
 ## 2026-12-01 live sweep: cost notes
 
 - **API-equivalent:** ≈ $0.22: output 351,570 × $0.50/MTok = $0.176; cache write 198,846 × $0.125/MTok (5-minute TTL; $0.040 at the 1-hour rate) = $0.025; cache read 1,413,955 × $0.01/MTok = $0.014; uncached input 3,244 × $0.10/MTok ≈ $0.0003. Prices are Claude Haiku 5.5 list prices (input $0.10, output $0.50 per MTok; cache read 0.1×, cache write 1.25× input). This assumes the `haiku` alias resolved to Claude Haiku 5.5: the provider passes the alias to `claude -p --model haiku` and does not record the model id that served the call.
-- **Before the run I estimated 13–24M input tokens.** That assumed Claude Code's default ~9–16k-token preamble per call. The provider replaces it with a one-turn agent persona, and `--calibrate` measured 677 tokens per call, so the real volume was ~1.6M, about a tenth of the estimate.
+- **Before the run I estimated 13–24M input tokens.** That assumed Claude Code's default ~9–16k-token preamble per call. The provider replaces it with a one-turn agent persona, and `--calibrate` measured 679 tokens per call (677 cached), so the real volume was ~1.6M, about a tenth of the estimate.
 - **Max weekly usage:** not measured. The plan meter (`/usage` in Claude Code) was not read before and after the run.
 - **Wall clock:** 16 s for the first part; 27 min 18 s for the second (22:51:56–23:19:14 EST).
 
 ## 2026-12-02 Step 6 live re-run: cost notes
 
 - **API-equivalent:** ≈ $0.26: output 388,452 × $0.50/MTok = $0.194; cache write 258,586 × $0.125/MTok = $0.032; cache read 3,044,673 × $0.01/MTok = $0.030; uncached input 6,924 × $0.10/MTok ≈ $0.0007. Same prices and the same `haiku`-alias caveat as the 2026-12-01 row.
-- **Above my estimate.** I estimated about 2,500 calls (the sweep's planned 1,471 + 736, plus fallbacks like Step 5b's). The run made 3,462, because far more batched replies put their answer under a key other than `result` (NOTES Finding 11), and each such chunk is re-run per item: 692 re-runs on the original data and 488 on the sorted data, plus 74 identical-answer checks. The `--max-calls` guard covers planned calls only, so it did not stop this. The tokens stayed small: ~3.3M prompt (92% cache read) and 0.39M output.
+- **Above my estimate.** I estimated about 2,500 calls (the sweep's planned 1,471 + 736, plus fallbacks like Step 5b's). The run made 3,462, because far more batched replies put their answer under a key other than `result` (NOTES Finding 11), and each such chunk is re-run per item: 692 re-runs on the original data (664 for answers under another key, 28 for replies that did not parse) and 488 on the sorted data (476 + 12), plus 74 identical-answer checks. The `--max-calls` guard covers planned calls only, so it did not stop this. The tokens stayed small: ~3.3M prompt (92% cache read) and 0.39M output.
 - **Max weekly usage:** not measured.
 - **Wall clock:** 55 s for the check; 23 min 14 s for the original data (10:58–11:21 EST); 14 min 4 s for the sorted data (11:21–11:35 EST).

@@ -1,6 +1,6 @@
 # Raw batched replies: sweep-live-runs
 
-From each run's `obs.jsonl` (first 600 characters of every reply) in the local cache `~/.cache/sigil-batching/runs`. 75 runs found. Batched calls whose count differs from the run's own `_BATCH_STATS`: 4.
+From each run's `obs.jsonl` (first 600 characters of every reply) in the local cache `~/.cache/sigil-batching/runs`. 75 runs found. Batched calls whose count differs from the run's own `_BATCH_STATS`: 0.
 
 ## 1. The shape of each batched reply's first item
 
@@ -10,8 +10,8 @@ From each run's `obs.jsonl` (first 600 characters of every reply) in the local c
 
 | program | K | batched replies | declared | `result` + extra keys | no `result` | extra keys seen |
 |---|---|---|---|---|---|---|
-| review_sentiment | 2 | 186 | 155 | 0 | 31 | `sentiment` 18, `label` 13 |
-| review_sentiment | 4 | 99 | 67 | 0 | 32 | `sentiment` 20, `label` 12 |
+| review_sentiment | 2 | 190 | 158 | 0 | 32 | `sentiment` 19, `label` 13 |
+| review_sentiment | 4 | 100 | 67 | 0 | 33 | `sentiment` 21, `label` 12 |
 | review_sentiment | 8 | 55 | 36 | 0 | 19 | `sentiment` 17, `label` 2 |
 | review_sentiment | all | 15 | 10 | 0 | 5 | `sentiment` 3, `label` 2 |
 
@@ -33,5 +33,5 @@ One example per shape (first 200 characters):
 
 | calls | count | reply characters | completion tokens | characters per completion token |
 |---|---|---|---|---|
-| per-item | 942 | 7936 | 10818 | 0.73 |
-| batched | 355 | 57917 | 109672 | 0.53 |
+| per-item | 937 | 7323 | 9465 | 0.77 |
+| batched | 360 | 58530 | 111025 | 0.53 |
