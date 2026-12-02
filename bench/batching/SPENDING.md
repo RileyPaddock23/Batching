@@ -7,6 +7,7 @@ Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row sa
 | Date | Model | Command | Calls | Prompt tok | Completion tok | Cost |
 |---|---|---|---|---|---|---|
 | 2026-12-01 | claude-cc/haiku (Max 20x) | Live sweep, in two parts on one results directory: `sweep.jac -- --live --calibrate --sizes 5 --runs 1 --ks 1 --max-calls 11 --out bench/batching/results/sweep-live` (first 2 cells, to check the live path), then `sweep.jac -- --live --calibrate --max-calls 1471 --out bench/batching/results/sweep-live` (resumed the other 148 cells). Each part made 1 calibration call. | 1,622 (1,620 in runs + 2 calibration); 0 errors | 1,616,045 (1,413,955 cache read, 198,846 cache write, 3,244 uncached) | 351,570 | $0 billed (Max, extra usage off). API-equivalent ≈ $0.22 (see below) |
+| 2026-12-02 | claude-cc/haiku (Max 20x) | Step 6 live re-run, in three parts: `sweep.jac -- --live --calibrate --sizes 5 --runs 1 --ks 1,4,all --max-calls 17 --out bench/batching/results/sweep-live-step6` (6-cell check), then `sweep.jac -- --live --calibrate --max-calls 1471 --out bench/batching/results/sweep-live-step6` (resumed the other 144 cells), then `sweep.jac -- --live --calibrate --programs bench/batching/fixtures/review_sentiment.agir --data-dir bench/batching/fixtures/data-runs --max-calls 736 --out bench/batching/results/sweep-live-runs`. Each part made 1 calibration call. | 3,462 (2,162 + 1,297 in runs + 3 calibration); 0 errors | 3,310,183 (3,044,673 cache read, 258,586 cache write, 6,924 uncached) | 388,452 | $0 billed (Max, extra usage off). API-equivalent ≈ $0.26 (see below) |
 
 ## 2026-12-01 live sweep: cost notes
 
@@ -14,3 +15,10 @@ Live runs use `claude-cc/<alias>` on the Claude Max subscription unless a row sa
 - **Before the run I estimated 13–24M input tokens.** That assumed Claude Code's default ~9–16k-token preamble per call. The provider replaces it with a one-turn agent persona, and `--calibrate` measured 677 tokens per call, so the real volume was ~1.6M, about a tenth of the estimate.
 - **Max weekly usage:** not measured. The plan meter (`/usage` in Claude Code) was not read before and after the run.
 - **Wall clock:** 16 s for the first part; 27 min 18 s for the second (22:51:56–23:19:14 EST).
+
+## 2026-12-02 Step 6 live re-run: cost notes
+
+- **API-equivalent:** ≈ $0.26: output 388,452 × $0.50/MTok = $0.194; cache write 258,586 × $0.125/MTok = $0.032; cache read 3,044,673 × $0.01/MTok = $0.030; uncached input 6,924 × $0.10/MTok ≈ $0.0007. Same prices and the same `haiku`-alias caveat as the 2026-12-01 row.
+- **Above my estimate.** I estimated about 2,500 calls (the sweep's planned 1,471 + 736, plus fallbacks like Step 5b's). The run made 3,462, because far more batched replies put their answer under a key other than `result` (NOTES Finding 11), and each such chunk is re-run per item: 692 re-runs on the original data and 488 on the sorted data, plus 74 identical-answer checks. The `--max-calls` guard covers planned calls only, so it did not stop this. The tokens stayed small: ~3.3M prompt (92% cache read) and 0.39M output.
+- **Max weekly usage:** not measured.
+- **Wall clock:** 55 s for the check; 23 min 14 s for the original data (10:58–11:21 EST); 14 min 4 s for the sorted data (11:21–11:35 EST).

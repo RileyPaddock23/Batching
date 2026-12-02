@@ -15,7 +15,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 4 | Validation + per-item fallback + fallback log | merged (PR #8) |
 | 5 | K parameter end to end, sweep, plots, report skeleton | merged (PR #9) |
 | 5b | Live sweep on claude-cc/haiku (1,620 calls), failure analysis, report filled | merged (PR #10) |
-| 6 | Fix Finding 8: batch `sem` asks for answers, identical-answer check; label-sorted test data (live re-run not yet run) | this PR |
+| 6 | Fix Finding 8: batch `sem` asks for answers, identical-answer check; label-sorted test data | merged (PR #11) |
+| 6b | Live re-run of Step 6 (3,462 calls), raw-reply analysis, Findings 9 and 11, plot label placement | this PR |
 
 Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
 
@@ -67,19 +68,27 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
    - The sibling walker turns a worker exception into a `"spawn worker error: …"` result without failing the run, so `run_one` counts these as `worker_errors`.
 6. **csv-clean's `PARALLEL` (`spawn_verifications`) has no reads, writes or `concurrency`.** It resolves to `[self.task]`, one wasted worker call, and is a negative case. The committed `examples/csv-clean/csv-clean.jac` is stale (its worker has no `max_tokens`), so the flag-off reference is always today's transpile of the `.agir`.
 7. **The cookbook has no `PARALLEL` at all** (`results/extract_concurrency.txt`). `extract_concurrency`'s `dlp` key never reports a list carry feeding a `PARALLEL` slot: both positive fixtures show `dlp: []`, while csv-clean gets 7 code-node hits. That is the gap Step 1 fills.
-8. **ADDRESSED in Step 6 (live re-run pending). Batched calls sometimes describe the work instead of answering, and validation can't see it** (live sweep, Step 5b).
+8. **FIXED in Step 6 (confirmed live in 6b: 115 → 1 wrong batched items, 108 → 0 `no_answer`). Batched calls sometimes describe the work instead of answering, and validation can't see it** (live sweep, Step 5b).
    - **Examples:** "Classified sentiment; output returned inline." for all 50 items of a K = all chunk, in 2 of 5 runs; "Extracted customer email; returned inline in schema_object_wrapper." for a 5-item chunk.
    - **Why validation passes it:** the results are non-empty strings with the right ids.
    - **Likely cause:** `BATCH_SEM_RULES` keeps the per-item worker's "give a short result of what you did and where any output landed". The per-item worker carries the same sentence and never did this (0 of 750 items), but at K > 1 the model often wraps answers in a description (28–65% `wordy`) and sometimes drops the answer entirely.
    - **Size:** 108 of the 115 wrong items in the sweep (100 of them in the two blank K = all chunks), and the reason accuracy "falls" at K = all for review_sentiment.
-   - **Fix (Step 6):** both follow-ups from REPORT §8, (a) and (b). See "Step 6 as built" and REPORT §10. Whether they work is for the live re-run to show.
+   - **Fix (Step 6):** both follow-ups from REPORT §8, (a) and (b). See "Step 6 as built" and REPORT §10.
+   - **Live result (6b):** 0 `no_answer` and 0 `wordy` in 3,000 batched items; the one wrong item is a real label disagreement. The identical-answer check never fired on the original data. The fix moved part of the problem into cost: Finding 11.
 9. **Most fallbacks are whole chunks of empty results** (`ill_typed`: 145 of 151 ids).
    - **Outcome:** every re-run succeeded.
-   - **Cause: not verified,** because raw replies are not recorded. A likely one: claude-cc drops `response_format`, so a differently named result field converts to the default `result: ""`, which validation catches as intended.
+   - **Cause: VERIFIED in 6b.** Raw replies are recorded after all: `sigil_observe` keeps the first 600 characters of each reply in the run's `obs.jsonl`, in the local run cache (`~/.cache/sigil-batching/runs/`). `tools/raw_replies_py.py` reads them. Every whole-chunk `ill_typed` event in Step 5b (25) and Step 6 (93) is a reply whose items have no `result` key: the answer is under `label`, `sentiment` or `email` (`{"id": 0, "label": "positive"}`). Conversion fills the default `result: ""` and validation catches it, as designed.
 10. **Batched calls produce many more completion tokens than their visible answers explain.**
    - **Size:** about 300 per batched call plus 50 per item (fitted on field_extract at 50 items), against 14–19 per per-item call.
    - **Cause: not verified.** A likely one is reasoning tokens counted as output.
+   - **New evidence (6b, `raw_replies.md` §3):** replies average 0.56–0.89 characters per completion token, where JSON text is usually 3–4. Most counted output is not in the reply text. `reasoning_tokens` is reported as 0, so claude-cc does not split it out.
    - **Effect:** with the 677-token overhead subtracted, batching only breaks even on total tokens around K = 8.
+11. **After Step 6, more batched replies use a key of their own instead of `result`, and each such chunk is re-run per item** (live, 6b).
+   - **Size:** replies with no `result` rose from 25 of 719 (Step 5b) to 93 of 712 (Step 6) on the original data, and 87 chunks on the sorted data. Items re-run went from 150 to 692; at review_sentiment K = all, 50 items took 41 calls instead of 1 (12 of 15 replies had no `result`).
+   - **Why:** in Step 5b, 131 replies carried `result` plus keys of their own, often the answer under `label`/`sentiment` and a report in `result`. That passed validation, and was scored `wordy` or wrong. With no report to write, the same habit gives `{"id", "label"}`, which fails validation.
+   - **Effect:** no accuracy loss (all 692 re-runs succeeded); a cost loss, worst for review_sentiment at large K.
+   - **Also:** 9 chunks (28 items) failed to parse because the JSON was wrapped in ```` ```json ```` fences.
+   - **Possible fixes** (REPORT §10.7, not done): name the `result` field in the batch `sem`; strip a code fence and re-parse before failing a chunk; or (larger) parse the raw reply and accept the answer under another key.
 
 ## Design decisions (approved plan, condensed)
 
@@ -323,6 +332,19 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - Dry sweep on the sorted data (`results/sweep-dry-runs/`): pass rate 1.0 everywhere; the checks add exactly the expected calls (K = 4: 13 → 23 at 50 items; K = 8: 7 → 11; K = all at 5 items: 1 → 2).
 - **Not done here:** the live re-run. It needs approval (see the PR); REPORT §10 says what it should show.
 
+## Step 6b as built (live re-run)
+
+- **Approved by the user** ("merged run it") on 2026-12-02. Branch `chris-step-6b-live-rerun`. Logged in `SPENDING.md`.
+- **The run, three parts:**
+  - a 6-cell check in the foreground (both programs, 5 items, K = 1/4/all, 1 run; 16 calls + 1 calibration, 55 s), into `results/sweep-live-step6/`;
+  - the other 144 cells of the original data, resumed into the same directory (23 min 14 s);
+  - review_sentiment on the sorted data into `results/sweep-live-runs/` (75 cells, 14 min 4 s).
+  - Same environment as Step 5b: Claude Code's session variables and `ANTHROPIC_API_KEY` unset.
+- **Totals:** 3,462 calls (2,162 + 1,297 in runs, 3 calibration), 0 errors. Above the ~2,500 estimate because of Finding 11's fallbacks: 692 items re-run on the original data, and 488 re-runs plus 74 identical-answer checks on the sorted data. The sweep's `--max-calls` guard counts planned calls only, not fallbacks.
+- **Results:** REPORT §10.5–§10.7. Fix 1 removed the reports (115 → 1 wrong batched items); Fix 2 never fired on the original data and cost 74 agreeing checks on the sorted data; more replies now drop `result` (Finding 11).
+- **New tool:** `tools/raw_replies_py.py <sweep_dir>` writes `raw_replies.md`: the shape of each batched reply per program and K, the shape behind each whole-chunk `ill_typed` event, and reply characters against completion tokens. It reads the run logs from the local cache, which is not committed; for Step 5b they were still there.
+- **Plot fix:** `plots_py.py` places each label on whichever side (above/below) is free of other labels, between two layout passes so the panels make room for labels near their right edge. The position-alternating rule from 5b collided when a dot at another height sat between two neighbours (a sorted-data panel), and an intermediate version that moved edge labels left of their dot collided too. All ten figures were re-rendered and checked by eye.
+
 ## Bench layout
 
 See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag_off.json` the flag-off hashes, `tools/` the report, golden, mock and runner tools, and `results/` the committed outputs.
@@ -334,4 +356,5 @@ See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag
 3. ~~Departures~~: `truncated` is reported after all (Step 4); the batch `sem` without the "ONE parallel worker" sentence stands (Step 2).
 4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
 5. Where is the course staff's frozen program set (needed in Step 5)? Still unknown: the live sweep covers the two development fixtures only.
-6. ~~Fix the descriptive-answer failure mode (Finding 8)?~~ Yes: (a) and (b) in Step 6. (c), program-supplied answer checks, is not planned: it needs a new IR field. The live re-run that measures Step 6 still needs approval.
+6. ~~Fix the descriptive-answer failure mode (Finding 8)?~~ Yes: (a) and (b) in Step 6, confirmed live in 6b. (c), program-supplied answer checks, is not planned: it needs a new IR field.
+7. Should a Step 7 address Finding 11's cost (name `result` in the `sem`; re-parse fenced replies)? Each needs another approved live run.

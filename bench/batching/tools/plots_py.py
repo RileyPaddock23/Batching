@@ -99,6 +99,41 @@ def color_for(k, ks):
     return RAMP[min(i, len(RAMP) - 1)]
 
 
+def place_labels(ax, groups):
+    """Label each group's dot above or below it, whichever side is free; return the labels.
+
+    Runs once the layout is set, so data coordinates convert to the points the
+    labels are measured in. Groups go left to right; a label takes a side where
+    it overlaps no label already placed, alternating when both are free. When
+    neither is, it takes the side where it overlaps least. (Alternating by position
+    alone collided when a dot at another height sat between two neighbours.)
+    """
+    to_pt = 72.0 / ax.figure.dpi
+    placed = {"above": [], "below": []}   # (start, end) in points of the labels on each side
+
+    def overlap(side, a, b):
+        return sum(max(0.0, min(b, e) + 3 - max(a, s)) for s, e in placed[side])
+
+    flip = 0
+    out = []
+    for g in sorted(groups, key=lambda g: (g["x"], g["y"])):
+        text = "K=" + ", ".join(g["names"])
+        a = ax.transData.transform((g["x"], g["y"]))[0] * to_pt + 5
+        b = a + 4.3 * len(text)   # ~4.3 pt per character at 7.5 pt
+        free = [side for side in ("above", "below") if overlap(side, a, b) <= 0]
+        if len(free) == 2:
+            side = ("above", "below")[flip % 2]
+            flip += 1
+        elif free:
+            side = free[0]
+        else:
+            side = min(("above", "below"), key=lambda sd: overlap(sd, a, b))
+        placed[side].append((a, b))
+        out.append(ax.annotate(text, (g["x"], g["y"]), textcoords="offset points",
+                               xytext=(5, 7) if side == "above" else (5, -14), fontsize=7.5, color=TEXT_SECONDARY))
+    return out
+
+
 def plot(agg, metric, xlabel, title, path, note):
     programs = sorted({p for (p, _) in agg})
     sizes = sorted({n for (_, n) in agg})
@@ -107,6 +142,7 @@ def plot(agg, metric, xlabel, title, path, note):
     note_lines = textwrap.wrap(note, width=int(width * 15)) if note else []
     height = 3.0 * len(programs) + 0.95 + 0.17 * len(note_lines)
     fig, axes = plt.subplots(len(programs), len(sizes), figsize=(width, height), squeeze=False, facecolor=SURFACE)
+    pending = []   # (axes, label groups), placed once the layout is final
     for ri, prog in enumerate(programs):
         for ci, n in enumerate(sizes):
             ax = axes[ri][ci]
@@ -129,11 +165,7 @@ def plot(agg, metric, xlabel, title, path, note):
                             break
                     else:
                         groups.append({"x": a[metric], "y": a["acc"], "names": [k]})
-                for j, g in enumerate(sorted(groups, key=lambda g: (g["x"], g["y"]))):
-                    # alternate above / below in left-to-right order, so labels of dots that
-                    # are neighbours on the x axis (not in K order) land on opposite sides
-                    ax.annotate("K=" + ", ".join(g["names"]), (g["x"], g["y"]), textcoords="offset points",
-                                xytext=(5, 7) if j % 2 == 0 else (5, -14), fontsize=7.5, color=TEXT_SECONDARY)
+                pending.append((ax, groups))
                 ax.set_xlim(0, xmax * 1.15)
             ax.set_ylim(-0.02, 1.08)
             if not pts:
@@ -151,7 +183,17 @@ def plot(agg, metric, xlabel, title, path, note):
                labelcolor=TEXT_SECONDARY, bbox_to_anchor=(0.0, 1 - 0.42 / height))
     if note_lines:
         fig.text(0.01, 0.06 / height, "\n".join(note_lines), fontsize=7.5, color=MUTED, ha="left", va="bottom")
-    fig.tight_layout(rect=(0, (0.12 + 0.17 * len(note_lines)) / height, 1, 1 - 0.8 / height))
+    rect = (0, (0.12 + 0.17 * len(note_lines)) / height, 1, 1 - 0.8 / height)
+    fig.tight_layout(rect=rect)
+    # Labels are placed against the current layout; the layout then makes room for
+    # them (a label near a panel's right edge shrinks the panels, as it should), and
+    # a second pass re-places them against that final layout.
+    labels = []
+    for _ in range(2):
+        for t in labels:
+            t.remove()
+        labels = [t for ax, groups in pending for t in place_labels(ax, groups)]
+        fig.tight_layout(rect=rect)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
 
