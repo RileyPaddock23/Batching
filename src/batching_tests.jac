@@ -13,10 +13,126 @@ from `src/` instead.
     per-node fork function whose parameters are bound per call. The runtime check
     is src/compiler/mechanical/scenarios/fanout_binding.jac.
 
+Batch detection (concurrency.batch_candidates / annotate_batch): which list-driven
+PARALLEL fan-outs may batch their per-item worker calls, recorded as `batch:` on
+the instruction. The gate-level check (compile_gate + G4 on an IR carrying
+`batch:`) is the scenario src/compiler/mechanical/scenarios/batch_field_gate.jac.
+
 Run with `jac test src/batching_tests.jac`.
 """
 
+import os;
 import from .compiler.mechanical.compiler { transpile_ir }
+import from .compiler.mechanical.concurrency { batch_candidates, annotate_batch, extract_concurrency, batch_report }
+import from .sigil_agir_yaml { load_agir, dump_agir }
+
+def _repo() -> str {
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)));
+}
+
+def _text(rel: str) -> str {
+    with open(os.path.join(_repo(), rel), encoding="utf-8") as fh { return fh.read(); }
+}
+
+def _fixture(name: str) -> str {
+    return _text(os.path.join("bench", "batching", "fixtures", name + ".agir"));
+}
+
+# {node id: decision} for an AG-IR text
+def _decisions(text: str) -> dict[str, any] {
+    out: dict[str, any] = {};
+    for c in batch_candidates(load_agir(text)) { out[str(c["node"])] = c["decision"]; }
+    return out;
+}
+
+# transpile with SIGIL_BATCH set to `flag` ("" = unset), restoring the environment
+def _lower(text: str, name: str, flag: str) -> str {
+    prev = os.environ.get("SIGIL_BATCH");
+    if flag { os.environ["SIGIL_BATCH"] = flag; } elif "SIGIL_BATCH" in os.environ { del os.environ["SIGIL_BATCH"]; }
+    try {
+        return transpile_ir(text, name);
+    } finally {
+        if prev is None { if "SIGIL_BATCH" in os.environ { del os.environ["SIGIL_BATCH"]; } }
+        else { os.environ["SIGIL_BATCH"] = prev; }
+    }
+}
+
+glob FALSE_PAR_IR: str = """---
+name: false_par
+description: A PARALLEL whose two branches pass a carry between them.
+---
+agir_version: 0.2
+standalone: true
+shape: pipeline
+types: {}
+walker:
+  name: FalsePar
+  carries:
+    items: { type: list[str], role: input }
+    out:   { type: list[str], produced_by: fan }
+    a:     { type: str, produced_by: left }
+    b:     { type: str, produced_by: right }
+nodes:
+  - id: fan
+    type: PARALLEL
+    reads: [items]
+    writes: [out]
+    concurrency: { isolation: shared_read }
+    doc: "Handle this one item."
+  - id: left
+    type: GENERATE
+    reads: [items]
+    writes: [a]
+    doc: "Write a."
+  - id: right
+    type: GENERATE
+    reads: [a]
+    writes: [b]
+    doc: "Write b from a."
+  - id: done
+    type: RETURN
+    reads: [b]
+edges:
+  - {from: fan, to: left, modality: mandatory}
+  - {from: fan, to: right, modality: mandatory}
+  - {from: left, to: done, modality: mandatory}
+  - {from: right, to: done, modality: mandatory}
+""";
+
+glob COLLIDE_IR: str = """---
+name: collide
+description: Two list fan-outs, one whose id is the other's id plus _batch.
+---
+agir_version: 0.2
+standalone: true
+shape: pipeline
+types: {}
+walker:
+  name: Collide
+  carries:
+    items: { type: list[str], role: input }
+    tags:  { type: list[str], produced_by: tag }
+    more:  { type: list[str], produced_by: tag_batch }
+nodes:
+  - id: tag
+    type: PARALLEL
+    reads: [items]
+    writes: [tags]
+    concurrency: { isolation: shared_read }
+    doc: "Tag this one item."
+  - id: tag_batch
+    type: PARALLEL
+    reads: [tags]
+    writes: [more]
+    concurrency: { isolation: shared_read }
+    doc: "Expand this one tag."
+  - id: done
+    type: RETURN
+    reads: [more]
+edges:
+  - {from: tag, to: tag_batch, modality: mandatory}
+  - {from: tag_batch, to: done, modality: mandatory}
+""";
 
 glob LIST_FANOUT_IR: str = """---
 name: list_fanout
@@ -103,4 +219,126 @@ test "the fan-out still continues to its successor and joins into the write carr
     # the join and the successor visit come after the launch, in the same ability
     assert "self.labels = list(_as_list_carry([_s.result for _s in _sibs]));" in body, body;
     assert "visit [-->][?:Summarize];" in body, body;
+}
+
+# ---------------------------------------------------------------------------
+# Batch detection (Step 1)
+# ---------------------------------------------------------------------------
+
+test "the positive fixtures are batch candidates, with list carry, worker slot and types" {
+    for (fx, nid, carry) in [("review_sentiment", "label_reviews", "reviews"), ("field_extract", "extract_emails", "records")] {
+        d = _decisions(_fixture(fx))[nid];
+        assert d["eligible"] == True, d;
+        assert d["list_carry"] == carry, d;
+        assert d["worker"] == nid + "_worker", d;
+        assert d["batch_worker"] == nid + "_batch_worker", d;
+        assert (d["item_type"], d["element_type"], d["result_type"]) == ("str", "str", "str"), d;
+        assert (d["join"], d["k"], d["source"]) == ("list", 4, "analysis"), d;
+    }
+    assert _decisions(_fixture("review_sentiment"))["label_reviews"]["item_obj"] == "LabelReviewsBatchItem";
+    assert _decisions(_fixture("review_sentiment"))["label_reviews"]["result_obj"] == "LabelReviewsBatchResult";
+}
+
+test "csv-clean's PARALLEL and both negative fixtures are rejected, each with its reason" {
+    csv = _decisions(_text(os.path.join("examples", "csv-clean", "csv-clean.agir")))["spawn_verifications"];
+    assert csv["eligible"] == False and csv["reason"].startswith("not_list_source:"), csv;
+    assert "task text" in csv["reason"], csv;
+    fixed = _decisions(_fixture("neg_fixed_branch"))["gather_views"];
+    assert fixed["eligible"] == False and fixed["reason"].startswith("not_list_source:"), fixed;
+    assert "concurrency.spawn" in fixed["reason"], fixed;
+    tools = _decisions(_fixture("neg_tools"))["define_terms"];
+    assert tools["eligible"] == False and tools["reason"].startswith("has_tools:"), tools;
+    assert "lookup_glossary" in tools["reason"], tools;
+}
+
+test "a PARALLEL that G6_PAR reports as false parallelism is not batched" {
+    ir = load_agir(FALSE_PAR_IR);
+    rep = extract_concurrency(ir);
+    # the refactored false-parallelism check still produces the same issue text
+    assert len(rep["issues"]) == 1, rep["issues"];
+    assert rep["issues"][0].startswith("G6_PAR: PARALLEL 'fan' branches share moving data — 'a' is written in branch 'left' (node 'left') and read in branch 'right' (node 'right')."), rep["issues"][0];
+    d = _decisions(FALSE_PAR_IR)["fan"];
+    assert d["eligible"] == False and d["reason"].startswith("g6_par_issue:"), d;
+}
+
+test "a write carry with no exact batched join is rejected: unsupported_join" {
+    text = _fixture("review_sentiment").replace("labels:       { type: list[str],", "labels:       { type: dict,");
+    d = _decisions(text)["label_reviews"];
+    assert d["eligible"] == False and d["reason"].startswith("unsupported_join:"), d;
+    # text, list and any joins are the accepted ones
+    for (ty, join) in [("str", "text"), ("any", "raw"), ("list[str]", "list")] {
+        t2 = _fixture("review_sentiment").replace("labels:       { type: list[str],", "labels:       { type: " + ty + ",");
+        assert _decisions(t2)["label_reviews"]["join"] == join, ty;
+    }
+}
+
+test "a batch name another node already uses is rejected: name_collision" {
+    dec = _decisions(COLLIDE_IR);
+    # tag's batched slot would be tag_batch_worker: tag_batch's per-item worker
+    assert dec["tag"]["eligible"] == False and dec["tag"]["reason"].startswith("name_collision:"), dec["tag"];
+    assert "tag_batch_worker" in dec["tag"]["reason"], dec["tag"];
+    assert dec["tag_batch"]["eligible"] == True, dec["tag_batch"];
+}
+
+test "an author can opt a node out or set k, but cannot opt an ineligible node in" {
+    base = _fixture("review_sentiment");
+    anchor = "    concurrency: { isolation: shared_read }\n    doc: \"Classify";
+    opt_out = base.replace(anchor, "    concurrency: { isolation: shared_read }\n    batch: { eligible: false, reason: \"keep per-item for the demo\" }\n    doc: \"Classify");
+    d = _decisions(opt_out)["label_reviews"];
+    assert (d["eligible"], d["source"], d["reason"]) == (False, "author", "keep per-item for the demo"), d;
+    k8 = base.replace(anchor, "    concurrency: { isolation: shared_read }\n    batch: { k: 8 }\n    doc: \"Classify");
+    d = _decisions(k8)["label_reviews"];
+    assert (d["eligible"], d["k"], d["source"]) == (True, 8, "author"), d;
+    forced = _fixture("neg_tools").replace("    autonomy: { tools: [lookup_glossary] }",
+                                           "    autonomy: { tools: [lookup_glossary] }\n    batch: { eligible: true }");
+    d = _decisions(forced)["define_terms"];
+    assert d["eligible"] == False and d["reason"].startswith("author_rejected: has_tools:"), d;
+}
+
+test "extract_concurrency keeps its four keys and adds a batch report" {
+    rep = extract_concurrency(load_agir(_fixture("review_sentiment")));
+    assert sorted(rep.keys()) == ["batch", "dlp", "issues", "opportunities", "stages"], rep.keys();
+    assert len(rep["batch"]) == 1 and rep["batch"][0].startswith("G6_PAR-BATCH: PARALLEL 'label_reviews' is batchable"), rep["batch"];
+    neg = extract_concurrency(load_agir(_fixture("neg_tools")));
+    assert neg["batch"][0].startswith("G6_PAR-BATCH: PARALLEL 'define_terms' is not batchable: has_tools:"), neg["batch"];
+    # no PARALLEL at all -> no batch lines
+    assert extract_concurrency(load_agir(_text(os.path.join("docs", "reference", "agir-cookbook", "doc_tldr.agir"))))["batch"] == [];
+}
+
+test "annotate_batch records the decision on the instruction, and it survives a YAML round trip" {
+    ir = load_agir(_fixture("review_sentiment"));
+    dec = annotate_batch(ir);
+    nd = [n for n in ir["nodes"] if n["id"] == "label_reviews"][0];
+    assert nd["batch"] == dec[0]["decision"], nd;
+    again = load_agir(dump_agir(ir));
+    nd2 = [n for n in again["nodes"] if n["id"] == "label_reviews"][0];
+    assert nd2["batch"]["eligible"] == True and nd2["batch"]["batch_worker"] == "label_reviews_batch_worker", nd2;
+    # re-annotating an annotated IR keeps the decision (the author-field path)
+    assert batch_candidates(again)[0]["decision"]["eligible"] == True;
+}
+
+test "with batching off, a batch: field in the IR changes nothing in the lowering" {
+    for fx in ["review_sentiment", "field_extract", "neg_tools"] {
+        plain = load_agir(_fixture(fx));
+        marked = load_agir(_fixture(fx));
+        annotate_batch(marked);
+        assert _lower(dump_agir(plain), fx, "") == _lower(dump_agir(marked), fx, ""), fx;
+    }
+}
+
+test "SIGIL_BATCH=1 lowers programs with no batchable PARALLEL byte-identically" {
+    for (rel, name) in [(os.path.join("examples", "csv-clean", "csv-clean.agir"), "csv-clean"),
+                        (os.path.join("bench", "batching", "fixtures", "neg_fixed_branch.agir"), "neg_fixed_branch"),
+                        (os.path.join("bench", "batching", "fixtures", "neg_tools.agir"), "neg_tools"),
+                        (os.path.join("docs", "reference", "agir-cookbook", "word_frequency.agir"), "word_frequency")] {
+        text = _text(rel);
+        assert _lower(text, name, "1") == _lower(text, name, ""), rel;
+    }
+}
+
+test "Step 1 only annotates: SIGIL_BATCH=1 still lowers the batchable fixtures unchanged" {
+    # Replaced in Step 2, when the batched slot is emitted for eligible nodes.
+    for fx in ["review_sentiment", "field_extract"] {
+        assert _lower(_fixture(fx), fx, "1") == _lower(_fixture(fx), fx, ""), fx;
+    }
 }

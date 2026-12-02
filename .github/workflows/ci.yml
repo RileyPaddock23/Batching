@@ -150,9 +150,13 @@ jobs:
           jac run --no-serve src/compiler/ai/scenarios/runtime_budget.jac
           jac run --no-serve src/compiler/ai/scenarios/raise2_canonicalize.jac
       # A lowered PARALLEL run end to end: every sibling must receive its own item
-      # (the fan-out once late-bound its comprehension variables in `flow`).
+      # (the fan-out once late-bound its comprehension variables in `flow`); and an
+      # IR carrying the batching analysis's `batch:` fields must gate exactly as
+      # before (AIS 12.2). Own processes: both load modules with by-llm slots.
       - name: Run mechanical-lowering scenarios
-        run: jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac
+        run: |
+          jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac
+          jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac
 
   # What a user actually gets: install.sh, then the `sigil` launcher on PATH. The
   # job above drives src/main.jac directly, so it never touches the installer,
