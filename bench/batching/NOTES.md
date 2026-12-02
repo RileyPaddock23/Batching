@@ -7,8 +7,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | Step | What | State |
 |---|---|---|
 | 0a | Sync `chris` with upstream sigil `main` `2a379f5` (jac 0.40.2); fix `examples/run-on-claude.sh` for the sidecar layout | merged (PR #2) |
-| 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | this PR |
-| 0c (proposed) | Fix the fan-out late-binding bug (Finding 1) before measuring any baseline | **awaiting decision** |
+| 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | merged (PR #3) |
+| 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | this PR |
 | 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | not started |
 | 2 | Batched slot + K-scaled budget | not started |
 | 3 | Chunked lowering + unpacking | not started |
@@ -29,12 +29,14 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
+| Batching regressions (new, 0c, on the CI line) | `jac test src/batching_tests.jac` | 4 passed |
+| Fan-out scenario (new, 0c, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac` | ok |
 
 **Known failures to ignore in later steps:** the `concurrency.test.jac` and `compiler.test.jac` load errors. Any other failure is new.
 
 ## Findings
 
-1. **The `PARALLEL` fan-out hands most siblings the wrong item once the list is longer than the thread pool.**
+1. **FIXED in Step 0c. The `PARALLEL` fan-out handed most siblings the wrong item once the list was longer than the thread pool.**
    - **Where:** `compiler.jac` (the `PARALLEL` branch of `_emit_walker`) emits `_futs = [flow (root spawn <W><Node>Sib(task=_t, idx=_i)) for (_i, _t) in enumerate(_tasks)];`.
    - **Mechanism:** jac lowers `flow X` to `thread_run(lambda: X)` (jaclang `compiler/backends/py/jcir_gen_pass.impl/stmt.impl.jac`, `exit_concurrent_expr`), and `thread_run` submits it to the shared pool (`runtime/impl/runtime.impl.jac`, `JacContext.thread_run`). The lambda captures the comprehension variables `_t`/`_i` by reference. A sibling still queued when the comprehension finishes reads the final `_t`.
    - **Pool size** is min(32, CPUs + 4), which is 16 on the 12-CPU dev box.
@@ -43,8 +45,13 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
      - Spec §4.4.4 says "one sibling per element"; the lowering violates it for any list-driven `PARALLEL` with more items than pool threads.
      - The unbatched (K = 1) baseline is wrong at the 20- and 50-item sizes the PDF asks for.
      - The batched lowering has to avoid the same trap: it also uses `flow` per chunk.
-   - **Proposed fix (Step 0c, pending your decision):** bind each sibling's arguments at call time. Emit a per-node helper `def _fork_<node>(t: str, i: int) -> any { return flow (root spawn <Sib>(task=t, idx=i)); }` and call it in the comprehension; each call gets its own `t`/`i`. This changes flag-off output, so the goldens would be re-recorded on `chris` after the fix merges. It is also worth reporting upstream.
-2. **The mechanical annexes can't load under `jac test`.** `jac test` imports an annex's module inside a synthetic one-level package (`_jac_test_pkg_N`, `_ensure_test_package` in jaclang `testing/impl/test_runner.impl.jac`). `concurrency.jac`/`compiler.jac` import `...sigil_ais`/`...sigil_agir_yaml` (three levels up) and fail with `attempted relative import beyond top-level package`. This is pre-existing: the jac 0.37.25 runner uses the same scheme, and CI never runs these files. `src/lowering_fix_tests.jac` (relative import from `src/`) and annexes next to modules that import absolutely (`bench/batching/tools/golden.test.jac`) work. **Proposal:** put new compiler tests in a standalone `src/batching_tests.jac` named on the CI line, like `lowering_fix_tests.jac`.
+   - **Fix (Step 0c):** each `PARALLEL` emits `def _fork_sib_<node>(t: str, i: int) -> any { return flow (root spawn <Sib>(task=t, idx=i)); }`, and the fan-out comprehension calls it. A function parameter is bound per call, so each sibling keeps its own item.
+     - Only programs with a `PARALLEL` lower differently: one changed line plus the 3-line function. The goldens were re-recorded at the fix commit.
+     - The dry runs now show N distinct worker inputs and accuracy 1.0 at 5/20/50 items.
+     - Regression tests: `src/batching_tests.jac` (emitted text) and `src/compiler/mechanical/scenarios/fanout_binding.jac`, a 64-item run. Both fail on the old lowering ("64 siblings received only 17 distinct items") and both are in CI.
+   - **Same pattern elsewhere, not fixed (out of scope):** `src/sigil_subagents.jac:83`, `futures = [flow (root spawn SubAgent(task=t)) for t in tasks]`. It is the chat agent's sub-agent fan-out, and the chat agent is outside this project. It is named in the upstream issue draft.
+   - **Rule for the batched lowering (Step 3):** never put `flow` inline in a loop or comprehension. Launch each chunk through a function whose parameters carry the chunk.
+2. **The mechanical annexes can't load under `jac test`.** `jac test` imports an annex's module inside a synthetic one-level package (`_jac_test_pkg_N`, `_ensure_test_package` in jaclang `testing/impl/test_runner.impl.jac`). `concurrency.jac`/`compiler.jac` import `...sigil_ais`/`...sigil_agir_yaml` (three levels up) and fail with `attempted relative import beyond top-level package`. This is pre-existing: the jac 0.37.25 runner uses the same scheme, and CI never runs these files. `src/lowering_fix_tests.jac` (relative import from `src/`) and annexes next to modules that import absolutely (`bench/batching/tools/golden.test.jac`) work. **Decided:** new compiler tests go in the standalone `src/batching_tests.jac`, named on the CI test line like `lowering_fix_tests.jac`. MockLLM execution scenarios go in `src/compiler/mechanical/scenarios/` and run in CI's new "mechanical-lowering scenarios" step. `KeyedMock` lives there too (`scenarios/keyed_mock.jac`).
 3. **Daemon/serve tests fail if the suites run with `SIGIL_NO_DAEMON`/`SIGIL_NO_SERVE`.** `ensure_daemon` returns `reason: "SIGIL_NO_DAEMON"` before the reasons those tests assert (`src/sigil_daemon.jac:402`). CI sets them only for the chat smoke step; so does our baseline.
 4. **`claude-cc` ignores `max_tokens` and the response format,** and every call carries Claude Code's ~16k-token cached preamble inside `prompt_tokens`. Live numbers on the Max route are therefore reported raw and preamble-adjusted (`--calibrate` measures the per-call overhead). Budget scaling and truncation can't be measured on this route.
 5. **Byproducts of a live run.**
@@ -88,8 +95,8 @@ See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag
 
 ## Open questions
 
-1. Fix the fan-out bug (Finding 1) as Step 0c before Step 1? Recommended. And report it upstream?
-2. New compiler tests in a standalone `src/batching_tests.jac` (Finding 2)? And should a CI step run it plus `bench/batching/tools/golden.test.jac`?
+1. ~~Fix the fan-out bug first?~~ Done in Step 0c. The upstream issue is drafted (`upstream-issue-fanout-binding.md` in the PR); no reply is expected, so the project does not wait on it.
+2. ~~Where do the tests go?~~ `src/batching_tests.jac` plus `src/compiler/mechanical/scenarios/`, both in CI. `golden.test.jac` stays out of CI on purpose: its hashes are tied to the recording toolchain (jac/Python/PyYAML), and CI's Python may differ.
 3. Approve the two departures from `prompt.md`: `parse_error` instead of `truncated`, and a batch `sem` without the "ONE parallel worker" sentence.
 4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
 5. Where is the course staff's frozen program set (needed in Step 5)?

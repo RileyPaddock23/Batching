@@ -2,6 +2,8 @@
 
     jac run --no-serve bench/batching/tools/golden.jac              # check against the file
     jac run --no-serve bench/batching/tools/golden.jac -- --write   # (re)record, on `chris` only
+    jac run --no-serve bench/batching/tools/golden.jac -- --dump D  # write each lowered module to D/
+                                                                    # (for reviewing a lowering diff)
 
 The batching work promises that with batching off, `transpile_ir` emits exactly
 what `chris` emits. A golden copy of every lowered module would be ~2k lines per
@@ -111,6 +113,23 @@ def compare(now: dict[str, str], gold: dict[str, any]) -> list[str] {
 with entry:__main__ {
     # accept both `jac run golden.jac -- --write` and `jac run golden.jac --write`
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:];
+    if "--dump" in args {
+        # the lowered text itself, under the same cleared environment as the hashes
+        dump_dir = os.path.abspath(args[args.index("--dump") + 1]);
+        os.makedirs(dump_dir, exist_ok=True);
+        saved_env: dict[str, str] = {};
+        for k in FLAG_ENV {
+            if k in os.environ { saved_env[k] = str(os.environ[k]); del os.environ[k]; }
+        }
+        for p in program_files() {
+            with open(os.path.join(dump_dir, p["name"] + ".jac"), "w", encoding="utf-8") as fh {
+                fh.write(transpile_ir(read_text(p["path"]), p["name"]));
+            }
+        }
+        for (k, v) in saved_env.items() { os.environ[k] = v; }
+        print("dumped " + str(len(program_files())) + " lowered modules -> " + dump_dir);
+        sys.exit(0);
+    }
     first = flag_off_hashes();
     second = flag_off_hashes();
     if first != second {

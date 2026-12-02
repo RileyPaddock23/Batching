@@ -28,6 +28,7 @@ jac run --no-serve bench/batching/tools/concurrency_report.jac > bench/batching/
 jac run --no-serve bench/batching/tools/golden.jac           # check (exit 1 on any mismatch)
 jac test bench/batching/tools/golden.test.jac                # the same check as a test
 jac run --no-serve bench/batching/tools/golden.jac -- --write   # re-record: ONLY on a chris checkout
+jac run --no-serve bench/batching/tools/golden.jac -- --dump D   # write every lowered module to D/ (diff a lowering change)
 
 # eval runner: dry run (KeyedMock, no model reachable) at 5/20/50 items
 jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5,20,50
@@ -38,7 +39,7 @@ jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5 --live --calib
 ```
 
 - **`programs.jac`:** the shared program list (cookbook via `cookbook_files()`, `examples/*/*.agir`, fixtures).
-- **`keyed_mock.jac`:** `KeyedMock`, a MockLLM whose reply is a function of the slot name and its real arguments. Under a `flow` fan-out, MockLLM's FIFO queue hands answers to whichever sibling asks first. It also logs every call's arguments (`calls.arg_log`).
+- **`KeyedMock`** (`src/compiler/mechanical/scenarios/keyed_mock.jac`, shared with the src scenarios): a MockLLM whose reply is a function of the slot name and its real arguments. Under a `flow` fan-out, MockLLM's FIFO queue hands answers to whichever sibling asks first. It also logs every call's arguments (`calls.arg_log`).
 - **`run_one.jac`:** one program at one size in one process (fresh working directory under `~/.cache/sigil-batching/runs`; lowered module under `~/.cache/sigil-batching/mods`, keyed by its hash).
 - **`run_eval.jac`:** plans the runs, prints the expected call count and enforces `--max-calls` for live runs. It writes `<fixture>_n<N>_r<run>.json` per run plus `summary.json`.
 
@@ -51,4 +52,4 @@ jac run --no-serve bench/batching/tools/run_eval.jac -- --sizes 5 --live --calib
 ## Results (`results/`)
 
 - `extract_concurrency.txt`: the report above.
-- `dryrun/`: dry runs of both positive fixtures at 5/20/50 items. Dry accuracy should be 1.0 by construction; it isn't at 20/50, because of the fan-out bug in `NOTES.md` Finding 1.
+- `dryrun/`: dry runs of both positive fixtures at 5/20/50 items. Dry accuracy is 1.0 by construction, and every worker receives its own item (distinct inputs = N). Before the Step 0c fix, the 20/50 runs showed only 17 distinct inputs (`NOTES.md` Finding 1).
