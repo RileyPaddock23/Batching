@@ -151,10 +151,24 @@ SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `ba
   SIGIL_BATCH_K=1     # run time: the per-item path (still in the artifact)
   ```
 
-  Unset, the IR's `batch.k` applies (default 4). If a chunk's answer cannot be
-  mapped back (a missing, duplicate or unknown id, or a reply that does not
-  parse), the run stops with the reason. Validation with a per-item fallback is
-  still being built.
+  Unset, the IR's `batch.k` applies (default 4).
+- **Every batched answer is validated.** An item counts only if exactly one
+  result carries its id and that result is non-empty. Failed items are re-run,
+  concurrently, through the original per-item worker; the rest of the chunk keeps
+  its batched answers.
+  - **Per-item reasons:** `missing`, `duplicate` (every copy is dropped),
+    `ill_typed` (empty), and `unknown_id` (a result for an id the chunk did not
+    have: logged, nothing re-run).
+  - **Whole-chunk reasons**, where every item of the chunk is re-run: `call_error`,
+    `truncated` (the output budget ran out, before or during the answer) and
+    `parse_error`.
+- **The fallback log.** Every fallback event and one summary per batched node go
+  to a JSON-lines log, and a batched module keeps the run's totals in its
+  `_BATCH_STATS` global:
+
+  ```bash
+  SIGIL_BATCH_LOG=batch.jsonl   # run time: one JSON line per fallback event and per batched node
+  ```
 - **The batched slot's output budget** is the per-item budget scaled by K:
   `min(K × (per_item + 24) + 64, cap)`. It follows `SIGIL_SLOT_BUDGET` (`0` leaves
   both uncapped). The cap defaults to 16384 and can be changed at run time:

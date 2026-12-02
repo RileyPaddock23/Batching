@@ -11,8 +11,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 | 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | merged (PR #4) |
 | 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | merged (PR #5) |
 | 2 | Batched slot + K-scaled budget | merged (PR #6) |
-| 3 | Chunked lowering + unpacking | this PR |
-| 4 | Validation + per-item fallback + fallback log | not started |
+| 3 | Chunked lowering + unpacking | merged (PR #7) |
+| 4 | Validation + per-item fallback + fallback log | this PR |
 | 5 | K parameter end to end, sweep, plots, report skeleton | not started |
 
 Branches are named `chris-step-<N>-<slug>`. The `chris/step-<N>-…` form is impossible because git can't create `chris/…` while a branch named `chris` exists.
@@ -29,7 +29,8 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
-| Batching regressions (0c + 1–3, on the CI line) | `jac test src/batching_tests.jac` | 23 passed |
+| Batching regressions (0c + 1–4, on the CI line) | `jac test src/batching_tests.jac` | 24 passed |
+| Fallback scenario (new, 4, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fallback.jac` | ok |
 | Batched fan-out scenario (new, 3, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_fanout.jac` | ok |
 | Batched-slot scenario (new, 2, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_slot.jac` | ok |
 | Batch-field gate scenario (new, 1, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac` | ok |
@@ -177,6 +178,55 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 
   **At K = 4, batching cuts calls about 4× but barely moves prompt tokens.** The ~177-token result schema per call roughly cancels the ~120-token instructions it saves per extra item, and a small N pays for a partial chunk. **Completion tokens rise**, because each answer gets an `{"id", "result"}` wrapper. The mock's one-word per-item replies overstate that rise; a real model writes a short sentence per item. Expect token savings only at larger K. That is a Step 5 question.
 
+## Step 4 as built (validation and per-item fallback)
+
+- **Runtime** (emitted once, in the marked batching block). `_batch_unpack_strict` is replaced by:
+  - **`_batch_validate(nid, k, sibs)`** validates every chunk. An item is valid only if exactly one result carries its id and that result is a non-empty string. Failures:
+    - per item: `missing`, `duplicate` (every copy dropped), `ill_typed` (empty or blank);
+    - `unknown_id`: a result id that is not one of the chunk's items. It is logged; nothing is re-run, because the chunk's own items are judged on their own ids;
+    - whole chunk: the walker's classified `reason`, which is `call_error`, `truncated` or `parse_error`.
+    - It returns the valid results and the sorted failed ids, and logs one `fallback` record per (chunk, reason).
+  - **`_batch_merge(...)`** puts the valid batched results and the re-run siblings' results back in item order. It updates `_BATCH_STATS` (`batched_calls`, `batched_items`, `fallback_calls`, `items_rerun`, `fallback_failed`, `by_reason`) and logs one `summary` record.
+  - `_batch_error_reason(e)` classifies a chunk's exception; `_batch_fail` and `_batch_log` record events (`SIGIL_BATCH_LOG`, JSON lines).
+- **The fan-out** now runs, strictly in sequence:
+  1. wait for every chunk;
+  2. `_bv = _batch_validate(...)`;
+  3. `_ffuts = [_fork_sib_<node>(_tasks[_fi], _fi) for _fi in list(_bv["failed"])]`, i.e. **only the failed items**, concurrently, through the existing per-item launcher (the Step 0c binding fix applies);
+  4. wait for them;
+  5. `_batch_merge(...)`.
+  - The phases never overlap, because `llm(...)` writes its params onto the shared `llm`.
+  - A failed re-run keeps the per-item path's `"spawn worker error: …"` text, which is what an unbatched run would have produced. It is counted as `fallback_failed`.
+- **`truncated` is reported after all; the plan's departure is resolved.** byLLM raises `OutputTruncatedError` when the budget ran out before any text (`_raise_if_empty_truncation`). It raises `OutputConversionError` with `raw_output` attached when a reply does not convert. `_batch_error_reason` maps:
+  - `OutputTruncatedError` → `truncated`;
+  - an `OutputConversionError` whose raw reply opens a JSON value and never closes it (cut off mid-answer) → `truncated`;
+  - any other `OutputConversionError` → `parse_error`;
+  - anything else → `call_error`.
+  - So all six of the prompt's categories exist, plus `parse_error` for an unparseable reply that was not cut off.
+  - The heuristic for partial truncation is the one judgment here. It only affects the log label, never what is re-run.
+- **Verified (`scenarios/batch_fallback.jac`, CI).** Ten failure modes at N = 10, K = 4 (the chunk structure 4+4+2 exercises a short last chunk):
+
+  | mode | reason(s) | fallback calls |
+  |---|---|---|
+  | valid | — | 0 |
+  | missing | missing | 3 |
+  | duplicate | duplicate | 3 |
+  | unknown_extra | unknown_id | 0 |
+  | unknown_swap | unknown_id + missing | 3 |
+  | ill_typed | ill_typed | 3 |
+  | call_error | call_error | 10 |
+  | parse_error | parse_error | 10 |
+  | truncated_empty | truncated | 10 |
+  | truncated_partial | truncated | 10 |
+
+  - In every mode:
+    - the final output equals the per-item outputs, in order;
+    - the per-item calls equal the number of failed items, and the batched calls equal the chunks;
+    - the log has exactly the expected `fallback` records and one `summary`;
+    - `_BATCH_STATS` moves by the same amounts.
+  - One more case: the re-run itself fails for one item, which keeps "spawn worker error" and gives `fallback_failed = 1`.
+- **Eval runner.** `run_eval` gives each run its own `SIGIL_BATCH_LOG`. `run_one` reports `batch: {stats, fallback_events, items_rerun, fallback_rate}`, where `fallback_rate = items_rerun / batched_items`. The K = 4 dry runs show a fallback rate of 0 (KeyedMock answers validly).
+- `batch_fanout.jac`'s strict-failure section was removed: those cases now fall back, and `batch_fallback.jac` covers them.
+
 ## Bench layout
 
 See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag_off.json` the flag-off hashes, `tools/` the report, golden, mock and runner tools, and `results/` the committed outputs.
@@ -185,6 +235,6 @@ See `README.md`. `fixtures/` holds the dev programs and their data, `golden/flag
 
 1. ~~Fix the fan-out bug first?~~ Done in Step 0c. The upstream issue is drafted (`upstream-issue-fanout-binding.md` in the PR); no reply is expected, so the project does not wait on it.
 2. ~~Where do the tests go?~~ `src/batching_tests.jac` plus `src/compiler/mechanical/scenarios/`, both in CI. `golden.test.jac` stays out of CI on purpose: its hashes are tied to the recording toolchain (jac/Python/PyYAML), and CI's Python may differ.
-3. Approve the two departures from `prompt.md`: `parse_error` instead of `truncated`, and a batch `sem` without the "ONE parallel worker" sentence.
+3. ~~Departures~~: `truncated` is reported after all (Step 4); the batch `sem` without the "ONE parallel worker" sentence stands (Step 2).
 4. Which group is the parallelization group, and on which branch? They lower the same `PARALLEL` and are affected by Finding 1.
 5. Where is the course staff's frozen program set (needed in Step 5)?
