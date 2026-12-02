@@ -112,6 +112,34 @@ truncated plain-text answer comes back as ordinary content, so too small a budge
 shortens a deliverable quietly. The defaults are the values measured sufficient
 on the suite, not values chosen to be tidy.
 
+### Batching list-driven PARALLEL fan-outs (in progress)
+
+A `PARALLEL` that fans out over a list-typed carry makes one worker call per
+item, each re-sending the same prompt. The batching analysis
+(`concurrency.batch_candidates`) finds the fan-outs whose per-item calls can be
+packed into batched calls. A candidate has:
+- a list-typed read carry as its fan-out source;
+- a worker with no autonomy tools;
+- no G6_PAR false-parallelism issue;
+- a text, list or `any` write carry.
+
+G6_PAR reports every `PARALLEL` as an advisory `G6_PAR-BATCH` line (in
+`par_report`, never a finding): either a candidate, with its list carry, worker
+slot and types, or the reason it is not one.
+
+```bash
+SIGIL_BATCH=1   # compile time: record each PARALLEL's decision on the IR as `batch:`
+```
+
+- **Off (the default):** the analysis does not run and no `batch:` field is read,
+  so the emitted module is byte-identical to the unbatched compiler's.
+- **On:** the decision is recorded on the instruction. The batched lowering that
+  consumes it is still being built; for now the emitted module is unchanged.
+- **Authoring the field:** `batch: {eligible: false}` opts a node out, and
+  `batch: {k: 8}` sets the batch size for a candidate. `eligible: true` on a node
+  the analysis rejects is overridden (`author_rejected`). Other implementations
+  ignore the field (AIS §12.2).
+
 ### Turning a gate off
 
 Every gate is **on by default** — one you have to remember to enable is one that

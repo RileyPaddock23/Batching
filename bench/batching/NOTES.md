@@ -8,8 +8,8 @@ Project: a SIGIL compiler pass that packs the independent per-item LLM calls of 
 |---|---|---|
 | 0a | Sync `chris` with upstream sigil `main` `2a379f5` (jac 0.40.2); fix `examples/run-on-claude.sh` for the sidecar layout | merged (PR #2) |
 | 0b | Test baseline, `extract_concurrency` report, dev fixtures, flag-off goldens, eval runner (dry-run + live) | merged (PR #3) |
-| 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | this PR |
-| 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | not started |
+| 0c | Fix the fan-out late-binding bug (Finding 1); re-record goldens; regression tests in CI | merged (PR #4) |
+| 1 | Batch detection in `concurrency.jac`, `batch:` field, G6_PAR advisory output | this PR |
 | 2 | Batched slot + K-scaled budget | not started |
 | 3 | Chunked lowering + unpacking | not started |
 | 4 | Validation + per-item fallback + fallback log | not started |
@@ -29,7 +29,8 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
 | CI chat smoke | `printf '/exit\n' \| jac run --no-serve src/main.jac -- chat` | rc=0 |
 | Mechanical annexes (not in CI) | `jac test src/compiler/mechanical/*.test.jac` | 36 passed, **2 errors (pre-existing, Finding 2)** |
 | Batching golden (new) | `jac test bench/batching/tools/golden.test.jac` | 3 passed |
-| Batching regressions (new, 0c, on the CI line) | `jac test src/batching_tests.jac` | 4 passed |
+| Batching regressions (0c + 1, on the CI line) | `jac test src/batching_tests.jac` | 15 passed |
+| Batch-field gate scenario (new, 1, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/batch_field_gate.jac` | ok |
 | Fan-out scenario (new, 0c, in CI) | `jac run --no-serve src/compiler/mechanical/scenarios/fanout_binding.jac` | ok |
 
 **Known failures to ignore in later steps:** the `concurrency.test.jac` and `compiler.test.jac` load errors. Any other failure is new.
@@ -88,6 +89,32 @@ Run under a scrubbed environment so nothing can reach a model: API keys unset, `
   - the join is text, list, `any` or none;
   - no name collision;
   - no author opt-out.
+
+## Step 1 as built (batch detection)
+
+- **Where.** `src/compiler/mechanical/concurrency.jac` gained `batch_candidates(ir)` (pure), `annotate_batch(ir)` (writes `batch:`), `batch_report(decisions)` and `batch_names(nid)`.
+  - `extract_concurrency` returns a new `batch` key (one line per `PARALLEL`); the four existing keys are unchanged.
+  - The false-parallelism check moved into `_false_parallel(ir)`, which returns `[node, issue]` pairs. The `issues` text is byte-for-byte the same, and a test pins it.
+- **Hook.** `compiler.jac` runs `annotate_batch(ir)` in `_transpile`, right after `_widen_repair_reads`, only when `_batch_enabled()` (`SIGIL_BATCH` = 1/true/yes/on). No emitter reads `batch:` yet.
+- **Surfacing.**
+  - `gate_concurrency`'s error fallback has `"batch": []`.
+  - `lift.jac` appends the batch lines to `par_report`. They are advisory and never findings, so a batching decision cannot fail a compile.
+- **Names live in the field.** `worker`, `batch_worker`, `item_obj` and `result_obj` are computed with the compiler's own `_safe`/`_camel`. That uses a function-local import, because `compiler.jac` imports `concurrency.jac`. Steps 2–3 must emit exactly these names.
+  - *Beyond the plan:* `item_obj`/`result_obj` were added to the field, so the generated type names have one source.
+- **Join kinds are conservative.**
+  - `str`/`path`/`enum{…}` → `text`; any type starting with `list` → `list`; `any` → `raw`; no write carry (or an undeclared one) → `none`.
+  - Everything else is `unsupported_join`: dict, numbers, declared types, unions, undeclared names. The lowering's join for those is not reproduced exactly, so they are never batched.
+- **Name collisions** are checked against every node's slot and archetype names (`X`, `XNd`, `XItem`, `XOut`), every `PARALLEL` worker, tools and their `_` wrappers, carries, declared types, and the other candidates' batch names.
+- **Author semantics.**
+  - `eligible: false` is kept (`source: author`; the reason is kept or defaults to `author_opt_out`).
+  - A `k` hint (int ≥ 1) is applied only to a node the analysis accepts.
+  - `eligible: true` on a rejected node becomes `author_rejected: <analysis reason>`.
+  - Re-annotating an annotated IR keeps the decision.
+- **Verified:**
+  - An annotated IR passes `compile_gate` (with `jac check`), G4 and G6_PAR (scenario `batch_field_gate.jac`), and passes `./sigil gate`.
+  - With batching off, a `batch:` field changes nothing in the lowering.
+  - `SIGIL_BATCH=1` changes nothing yet; the Step 1-only test is replaced in Step 2.
+- **Docs:** `SIGIL_BATCH` is documented in `docs/reference/skill-compilation.md` ("Batching list-driven PARALLEL fan-outs (in progress)").
 
 ## Bench layout
 
