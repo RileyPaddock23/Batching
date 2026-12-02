@@ -1,5 +1,6 @@
 ## bug_report  [cookbook]  docs/reference/agir-cookbook/bug_report.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -19,6 +20,7 @@ PARALLEL nodes: []
 
 ## confirm_delete  [cookbook]  docs/reference/agir-cookbook/confirm_delete.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -38,6 +40,7 @@ PARALLEL nodes: []
 
 ## contact_to_csv  [cookbook]  docs/reference/agir-cookbook/contact_to_csv.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [
@@ -60,6 +63,7 @@ PARALLEL nodes: []
 
 ## doc_tldr  [cookbook]  docs/reference/agir-cookbook/doc_tldr.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -79,6 +83,7 @@ PARALLEL nodes: []
 
 ## grep_summary  [cookbook]  docs/reference/agir-cookbook/grep_summary.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [
@@ -104,6 +109,7 @@ PARALLEL nodes: []
 
 ## md_to_text  [cookbook]  docs/reference/agir-cookbook/md_to_text.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -123,6 +129,7 @@ PARALLEL nodes: []
 
 ## word_frequency  [cookbook]  docs/reference/agir-cookbook/word_frequency.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -142,6 +149,9 @@ PARALLEL nodes: []
 
 ## csv-clean  [example]  examples/csv-clean/csv-clean.agir
 extract_concurrency: {
+  "batch": [
+    "G6_PAR-BATCH: PARALLEL 'spawn_verifications' is not batchable: not_list_source: the fan-out source is the task text (a degenerate fan-out of one), not a list-typed read carry"
+  ],
   "dlp": [
     "G6_PAR-DLP: carry 'proposed_headers' (list) feeds tool-backed code node 'apply_header_rename' \u2014 item-parallel map candidate (language-level parallelism, no harness support needed)",
     "G6_PAR-DLP: carry 'proposed_headers' (list) feeds tool-backed code node 'write_cleaned_csv' \u2014 item-parallel map candidate (language-level parallelism, no harness support needed)",
@@ -199,6 +209,7 @@ PARALLEL nodes: [{"id": "spawn_verifications", "reads": [], "writes": [], "spawn
 
 ## writing-plans  [example]  examples/writing-plans/writing-plans.agir
 extract_concurrency: {
+  "batch": [],
   "dlp": [],
   "issues": [],
   "opportunities": [
@@ -224,6 +235,9 @@ PARALLEL nodes: []
 
 ## field_extract  [fixture]  bench/batching/fixtures/field_extract.agir
 extract_concurrency: {
+  "batch": [
+    "G6_PAR-BATCH: PARALLEL 'extract_emails' is batchable: fans out over 'records' (list of str); per-item worker extract_emails_worker(task: str) -> str; batched slot extract_emails_batch_worker(items: list[ExtractEmailsBatchItem]) -> list[ExtractEmailsBatchResult]; join=list, k=4 (analysis)"
+  ],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -237,6 +251,9 @@ PARALLEL nodes: [{"id": "extract_emails", "reads": ["records"], "writes": ["emai
 
 ## neg_fixed_branch  [fixture]  bench/batching/fixtures/neg_fixed_branch.agir
 extract_concurrency: {
+  "batch": [
+    "G6_PAR-BATCH: PARALLEL 'gather_views' is not batchable: not_list_source: the fan-out source is the literal concurrency.spawn list (fixed branches, each a different sub-task), not a list-typed read carry"
+  ],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -246,6 +263,9 @@ PARALLEL nodes: [{"id": "gather_views", "reads": ["task"], "writes": ["notes"], 
 
 ## neg_tools  [fixture]  bench/batching/fixtures/neg_tools.agir
 extract_concurrency: {
+  "batch": [
+    "G6_PAR-BATCH: PARALLEL 'define_terms' is not batchable: has_tools: the worker runs a tool loop (lookup_glossary), so its iterations may have side effects and are not proven independent"
+  ],
   "dlp": [],
   "issues": [],
   "opportunities": [],
@@ -259,6 +279,9 @@ PARALLEL nodes: [{"id": "define_terms", "reads": ["terms"], "writes": ["definiti
 
 ## review_sentiment  [fixture]  bench/batching/fixtures/review_sentiment.agir
 extract_concurrency: {
+  "batch": [
+    "G6_PAR-BATCH: PARALLEL 'label_reviews' is batchable: fans out over 'reviews' (list of str); per-item worker label_reviews_worker(task: str) -> str; batched slot label_reviews_batch_worker(items: list[LabelReviewsBatchItem]) -> list[LabelReviewsBatchResult]; join=list, k=4 (analysis)"
+  ],
   "dlp": [],
   "issues": [],
   "opportunities": [],
