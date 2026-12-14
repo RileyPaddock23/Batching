@@ -96,7 +96,14 @@ def color_for(k, ks):
         # spread the ks over the ramp so the darkest step is always the largest K
         idx = round(i * (len(RAMP) - 1) / max(1, len(ks) - 1))
         return RAMP[idx]
-    return RAMP[min(i, len(RAMP) - 1)]
+    # more ks than ramp steps: interpolate along the ramp so every K keeps its own shade
+    # (clamping gave the 6th K, e.g. K = all after K = 16, the same color as the 5th)
+    t = i * (len(RAMP) - 1) / (len(ks) - 1)
+    j = min(int(t), len(RAMP) - 2)
+    f = t - j
+    a, b = RAMP[j], RAMP[j + 1]
+    mix = [round(int(a[n:n + 2], 16) * (1 - f) + int(b[n:n + 2], 16) * f) for n in (1, 3, 5)]
+    return "#" + "".join(f"{v:02x}" for v in mix)
 
 
 def place_labels(ax, groups):
